@@ -300,12 +300,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: sudo apt-get update && sudo apt-get install -y valgrind
-      - run: cargo test --features ffi --test ffi_smoke_test --no-run
       - name: Run under valgrind
-        run: |
-          BIN=$(find target/debug/deps -maxdepth 1 -name 'ffi_smoke_test-*' -type f -executable | head -1)
-          valgrind --leak-check=full --errors-for-leak-kinds=definite --error-exitcode=1 \
-            "$BIN" ffi_create_invalid_profile_returns_invalid_arg ffi_create_null_out_handle_returns_error
+        env:
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: valgrind --leak-check=full --errors-for-leak-kinds=definite --error-exitcode=1
+        run: cargo test --target x86_64-unknown-linux-gnu --features ffi --test ffi_smoke_test -- ffi_create_invalid_profile_returns_invalid_arg ffi_create_null_out_handle_returns_error
 
   loom:
     needs: docs-links
@@ -534,6 +532,10 @@ jobs:
       # libraries. Force the build script to rerun and re-download them.
       - name: Force sherpa-rs-sys build-script rerun
         run: cargo clean -p sherpa-rs-sys --manifest-path polyvoice-asr-sherpa/Cargo.toml
+      # Upstream stages shared libraries in deps even when Cargo uses a newer
+      # artifact layout that no longer creates this directory.
+      - name: Prepare sherpa native-library staging directory
+        run: mkdir -p polyvoice-asr-sherpa/target/debug/deps
       - run: cargo test --manifest-path polyvoice-asr-sherpa/Cargo.toml --locked
       - run: cargo clippy --manifest-path polyvoice-asr-sherpa/Cargo.toml --all-targets --locked -- -D warnings
 
