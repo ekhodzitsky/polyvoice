@@ -17,6 +17,8 @@ mod bnns;
 mod bnns_graph;
 mod conv;
 mod conv_i8;
+#[cfg(target_arch = "x86_64")]
+mod conv_x86;
 mod error;
 mod gemm;
 mod intra;

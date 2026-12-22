@@ -261,8 +261,6 @@ pub(crate) fn i8_conv_on() -> bool {
             if std::env::var_os("POLYVOICE_I8_CONV").is_some() {
                 return true;
             }
-            // x86_64: exact only with AVX-512 VNNI (VPDPBUSD); VPMADDUBSW
-            // kernels saturate on full-range i8, so scalar stays the default.
             #[cfg(target_arch = "x86_64")]
             if has_avx512_vnni() {
                 return true;
@@ -284,9 +282,9 @@ pub fn try_conv(conv: &Conv2d, x: &Tensor, y: &mut Tensor, relu: bool) -> bool {
         return false;
     }
     // Apple with Accelerate: BNNS Winograd is faster; keep integer GEMM opt-in.
-    // Linux aarch64 (SDOT) and x86_64 with AVX-512 VNNI: no BNNS — the
-    // exact integer GEMM is the faster default. POLYVOICE_NO_I8_CONV=1
-    // forces the float path; POLYVOICE_I8_CONV=1 forces integer everywhere.
+    // Linux aarch64 (SDOT) and x86_64 with AVX-512 VNNI default to integer.
+    // AVX2/FMA is exact but can trail FP32, so keep POLYVOICE_I8_CONV=1
+    // opt-in there. POLYVOICE_NO_I8_CONV=1 forces the float path.
     if !i8_conv_on() {
         return false;
     }
@@ -415,6 +413,20 @@ fn run_from_xq(
     let k_raw = conv.ic.saturating_mul(conv.k).saturating_mul(conv.k);
     if k_raw == 0 || conv.k_pad < k_raw {
         return false;
+    }
+    #[cfg(target_arch = "x86_64")]
+    if let Some(packed) = &conv.x86 {
+        use crate::conv_x86::Dest;
+        let dest = match i8d {
+            Some(d) => Dest::I8 { p: d.p as *mut i8, scale: d.scale, zp: d.zp as i32 },
+            None => {
+                let (oh, ow) = conv.out_hw_dims(ih, iw);
+                assert!(y.data.len() >= n * conv.oc * oh * ow);
+                Dest::F32(y.data.as_mut_ptr())
+            }
+        };
+        unsafe { crate::conv_x86::run(conv, packed, n, ih, iw, xq, dest, relu, intra_threads()) };
+        return true;
     }
     let kn_len = conv.k_pad.saturating_mul(PN);
     PANEL_KN.with(|knc| {
