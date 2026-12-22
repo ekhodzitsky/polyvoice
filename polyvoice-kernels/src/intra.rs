@@ -19,16 +19,9 @@ struct Pool {
     workers: usize,
 }
 
-static POOL: OnceLock<Pool> = OnceLock::new();
-static SPAWN: Once = Once::new();
-
-fn pool() -> &'static Pool {
-    let p = POOL.get_or_init(|| {
-        let workers = std::thread::available_parallelism()
-            .map(|n| n.get().saturating_sub(1))
-            .unwrap_or(0)
-            .min(2);
-        Pool {
+impl Pool {
+    fn new(workers: usize) -> Self {
+        Self {
             batch: AtomicUsize::new(0),
             next: AtomicUsize::new(0),
             n: AtomicUsize::new(0),
@@ -40,6 +33,20 @@ fn pool() -> &'static Pool {
             done: Condvar::new(),
             workers,
         }
+    }
+}
+
+static POOL: OnceLock<Pool> = OnceLock::new();
+static SPAWN: Once = Once::new();
+
+fn pool() -> &'static Pool {
+    let p = POOL.get_or_init(|| {
+        Pool::new(
+            std::thread::available_parallelism()
+                .map(|n| n.get().saturating_sub(1))
+                .unwrap_or(0)
+                .min(2),
+        )
     });
     SPAWN.call_once(move || {
         for _ in 0..p.workers {
@@ -85,10 +92,13 @@ fn worker_loop(p: &Pool) {
 /// The pool is a single batch slot: callers are serialized so two ResNets
 /// cannot publish overlapping jobs (that deadlocks `left`).
 pub fn run<F: Fn(usize) + Sync>(n: usize, f: F) {
+    run_on(pool(), n, f);
+}
+
+fn run_on<F: Fn(usize) + Sync>(p: &Pool, n: usize, f: F) {
     let n = n.max(1);
-    let p = pool();
     if n == 1 || p.workers == 0 {
-        f(0);
+        (0..n).for_each(f);
         return;
     }
     static RUN: Mutex<()> = Mutex::new(());
@@ -132,5 +142,19 @@ fn dispatch(p: &Pool, n: usize, func: fn(*const (), usize), data: *const ()) {
     let mut g = p.mu.lock().unwrap_or_else(|e| e.into_inner());
     while p.left.load(Ordering::Acquire) != 0 {
         g = p.done.wait(g).unwrap_or_else(|e| e.into_inner());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_single_cpu_host_still_runs_every_job() {
+        let ran = AtomicUsize::new(0);
+        run_on(&Pool::new(0), 3, |i| {
+            ran.fetch_or(1 << i, Ordering::Relaxed);
+        });
+        assert_eq!(ran.into_inner(), 0b111);
     }
 }
