@@ -21,7 +21,7 @@ enum Simd {
     Avx2,
 }
 
-pub(crate) fn has_avx2() -> bool {
+fn has_avx2() -> bool {
     is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma")
 }
 
@@ -47,6 +47,9 @@ pub(crate) struct Packed {
 impl Packed {
     /// `None` when this layer or this CPU needs the portable path.
     pub(crate) fn new(q_w: &[i8], oc: usize, ic: usize, k: usize, stride: usize) -> Option<Self> {
+        if !crate::conv_i8::i8_conv_on() {
+            return None;
+        }
         Self::for_simd(q_w, oc, ic, k, stride, simd()?)
     }
 

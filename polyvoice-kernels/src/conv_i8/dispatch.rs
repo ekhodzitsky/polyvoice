@@ -262,7 +262,7 @@ pub(crate) fn i8_conv_on() -> bool {
                 return true;
             }
             #[cfg(target_arch = "x86_64")]
-            if has_avx512_vnni() || crate::conv_x86::has_avx2() {
+            if has_avx512_vnni() {
                 return true;
             }
             cfg!(all(
@@ -282,9 +282,9 @@ pub fn try_conv(conv: &Conv2d, x: &Tensor, y: &mut Tensor, relu: bool) -> bool {
         return false;
     }
     // Apple with Accelerate: BNNS Winograd is faster; keep integer GEMM opt-in.
-    // Linux aarch64 (SDOT) and x86_64 (AVX2/FMA or AVX-512 VNNI) default
-    // to exact integer GEMM. POLYVOICE_NO_I8_CONV=1
-    // forces the float path; POLYVOICE_I8_CONV=1 forces integer everywhere.
+    // Linux aarch64 (SDOT) and x86_64 with AVX-512 VNNI default to integer.
+    // AVX2/FMA is exact but can trail FP32, so keep POLYVOICE_I8_CONV=1
+    // opt-in there. POLYVOICE_NO_I8_CONV=1 forces the float path.
     if !i8_conv_on() {
         return false;
     }
