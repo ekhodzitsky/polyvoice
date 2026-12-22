@@ -460,29 +460,34 @@ fn w_row_sum(conv: &Conv2d, oc: usize) -> i32 {
     row.iter().map(|&v| i32::from(v)).sum()
 }
 
-/// copysign(0.5, x) — the half-away-from-zero rounding addend.
+/// Round half away from zero, add the zero point and clamp to the i8 lattice.
+/// Keep NaNs for float QDQ; the final Rust-style i8 cast maps them to zero.
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx512f")]
-#[allow(unused_unsafe)]
 #[inline]
-pub(crate) unsafe fn round_half_away_adj(
+pub(crate) fn quantize_avx512(
     x: std::arch::x86_64::__m512,
+    zp: f32,
 ) -> std::arch::x86_64::__m512 {
-    use std::arch::x86_64::{_mm512_and_ps, _mm512_or_ps, _mm512_set1_ps};
-    unsafe { _mm512_or_ps(_mm512_and_ps(x, _mm512_set1_ps(-0.0)), _mm512_set1_ps(0.5)) }
+    use std::arch::x86_64::*;
+    // Adding exactly 0.5 rounds the predecessor of 0.5 up to 1.0.
+    let sign = _mm512_and_si512(_mm512_castps_si512(x), _mm512_set1_epi32(i32::MIN));
+    let bias = _mm512_or_si512(sign, _mm512_set1_epi32(0.5_f32.next_down().to_bits() as i32));
+    let rounded = _mm512_roundscale_ps::<_MM_FROUND_TO_ZERO>(
+        _mm512_add_ps(x, _mm512_castsi512_ps(bias)),
+    );
+    let q = _mm512_add_ps(rounded, _mm512_set1_ps(zp));
+    // MINPS and MAXPS return the second operand for unordered inputs.
+    _mm512_max_ps(_mm512_set1_ps(-128.0), _mm512_min_ps(_mm512_set1_ps(127.0), q))
 }
 
-/// f32::round (half away from zero) to integers: trunc(x + copysign(0.5, x)).
-/// Exact for |x| < 2^31, so valid for i8 lattice indices.
 #[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx512f")]
-#[allow(unused_unsafe)]
+#[target_feature(enable = "avx512f,avx512bw")]
 #[inline]
-pub(crate) unsafe fn round_half_away_epi32(
-    x: std::arch::x86_64::__m512,
-) -> std::arch::x86_64::__m512i {
-    use std::arch::x86_64::{_mm512_add_ps, _mm512_cvttps_epi32};
-    unsafe { _mm512_cvttps_epi32(_mm512_add_ps(x, round_half_away_adj(x))) }
+pub(crate) fn pack_i8_avx512(q: std::arch::x86_64::__m512) -> std::arch::x86_64::__m128i {
+    use std::arch::x86_64::*;
+    let valid = _mm512_cmp_ps_mask::<_CMP_ORD_Q>(q, q);
+    _mm512_cvtsepi32_epi8(_mm512_maskz_cvttps_epi32(valid, q))
 }
 
 /// Dequant + relu + store of 16 adjacent output pixels held in one zmm
@@ -506,10 +511,8 @@ unsafe fn store16_out(
     i8d: Option<I8Dest>,
 ) {
     use std::arch::x86_64::{
-        _mm_storeu_si128, _mm512_add_epi32, _mm512_cvtepi32_ps, _mm512_cvtsepi32_epi8,
-        _mm512_div_ps, _mm512_fmadd_ps, _mm512_max_epi32, _mm512_max_ps, _mm512_min_epi32,
-        _mm512_mul_ps, _mm512_set1_epi32, _mm512_set1_ps, _mm512_setzero_ps, _mm512_storeu_ps,
-        _mm512_sub_ps,
+        _mm_storeu_si128, _mm512_cvtepi32_ps, _mm512_div_ps, _mm512_fmadd_ps, _mm512_max_ps,
+        _mm512_mul_ps, _mm512_set1_ps, _mm512_setzero_ps, _mm512_storeu_ps, _mm512_sub_ps,
     };
     unsafe {
         let mut v = _mm512_fmadd_ps(
@@ -522,31 +525,12 @@ unsafe fn store16_out(
         }
         let idx = ybase + (oc * yh + oy) * yw + ox;
         if let Some(d) = i8d {
-            // Graph QuantizeLinear: divide, round half away, add zp, clamp.
-            let qi = _mm512_add_epi32(
-                round_half_away_epi32(_mm512_div_ps(v, _mm512_set1_ps(d.scale))),
-                _mm512_set1_epi32(i32::from(d.zp as i8)),
-            );
-            let qi = _mm512_max_epi32(
-                _mm512_min_epi32(qi, _mm512_set1_epi32(127)),
-                _mm512_set1_epi32(-128),
-            );
-            _mm_storeu_si128((d.p as *mut i8).add(idx).cast(), _mm512_cvtsepi32_epi8(qi));
+            let q = quantize_avx512(_mm512_div_ps(v, _mm512_set1_ps(d.scale)), d.zp);
+            _mm_storeu_si128((d.p as *mut i8).add(idx).cast(), pack_i8_avx512(q));
         } else {
             if let Some((s, z)) = conv.out_q {
-                // Requant onto the pre-add QDQ lattice.
-                let qi = _mm512_add_epi32(
-                    round_half_away_epi32(_mm512_div_ps(v, _mm512_set1_ps(s))),
-                    _mm512_set1_epi32(i32::from(z)),
-                );
-                let qi = _mm512_max_epi32(
-                    _mm512_min_epi32(qi, _mm512_set1_epi32(127)),
-                    _mm512_set1_epi32(-128),
-                );
-                v = _mm512_mul_ps(
-                    _mm512_sub_ps(_mm512_cvtepi32_ps(qi), _mm512_set1_ps(f32::from(z))),
-                    _mm512_set1_ps(s),
-                );
+                let q = quantize_avx512(_mm512_div_ps(v, _mm512_set1_ps(s)), f32::from(z));
+                v = _mm512_mul_ps(_mm512_sub_ps(q, _mm512_set1_ps(f32::from(z))), _mm512_set1_ps(s));
             }
             _mm512_storeu_ps(yd.as_mut_ptr().add(idx), v);
         }

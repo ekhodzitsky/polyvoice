@@ -162,7 +162,7 @@ fn has_avx512() -> bool {
 }
 
 /// AVX-512 `relu(a [+ b])` + QDQ quantize. Bit-matches the scalar loop
-/// (IEEE divide, round half away via trunc(x ± 0.5)).
+/// (IEEE divide, round half away from zero).
 /// Returns false when AVX-512 is unavailable.
 #[cfg(target_arch = "x86_64")]
 fn avx512_relu_quantize(a: &mut [f32], b: Option<&[f32]>, s: f32, z: f32, qdst: &mut [i8]) -> bool {
@@ -184,8 +184,7 @@ unsafe fn avx512_relu_quantize_inner(
     qdst: &mut [i8],
 ) {
     use std::arch::x86_64::{
-        _mm_storeu_si128, _mm512_add_epi32, _mm512_add_ps, _mm512_cvtsepi32_epi8, _mm512_div_ps,
-        _mm512_loadu_ps, _mm512_max_epi32, _mm512_max_ps, _mm512_min_epi32, _mm512_set1_epi32,
+        _mm_storeu_si128, _mm512_add_ps, _mm512_div_ps, _mm512_loadu_ps, _mm512_max_ps,
         _mm512_set1_ps, _mm512_setzero_ps, _mm512_storeu_ps,
     };
     let n = a
@@ -193,9 +192,6 @@ unsafe fn avx512_relu_quantize_inner(
         .min(qdst.len())
         .min(b.map_or(usize::MAX, <[f32]>::len));
     let vs = _mm512_set1_ps(s);
-    let vz = _mm512_set1_epi32(z as i32);
-    let hi = _mm512_set1_epi32(127);
-    let lo = _mm512_set1_epi32(-128);
     let zero = _mm512_setzero_ps();
     let mut chunks = a[..n].chunks_exact_mut(16);
     let mut bidx = 0usize;
@@ -207,12 +203,11 @@ unsafe fn avx512_relu_quantize_inner(
             }
             bidx += 16;
             v = _mm512_max_ps(v, zero);
-            let qi = crate::conv_i8::round_half_away_epi32(_mm512_div_ps(v, vs));
-            let qi = _mm512_max_epi32(_mm512_min_epi32(_mm512_add_epi32(qi, vz), hi), lo);
+            let q = crate::conv_i8::quantize_avx512(_mm512_div_ps(v, vs), z);
             _mm512_storeu_ps(c.as_mut_ptr(), v);
             _mm_storeu_si128(
                 qdst[bidx - 16..].as_mut_ptr().cast(),
-                _mm512_cvtsepi32_epi8(qi),
+                crate::conv_i8::pack_i8_avx512(q),
             );
         }
     }
@@ -370,6 +365,16 @@ fn neon_fake_quant(data: &mut [f32], s: f32, z: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn relu_quantize_rounds_and_saturates_like_the_tail() {
+        let mut a = Tensor::zeros(1, 1, 1, 20);
+        a.data
+            .copy_from_slice(&[0.5_f32.next_down(), 0.5, f32::MAX, f32::INFINITY].repeat(5));
+        let mut dst = [0; 20];
+        relu_quantize_inplace(&mut a, 1.0, -7, &mut dst);
+        assert_eq!(dst.as_slice(), [-7, -6, 127, 127].repeat(5));
+    }
 
     #[test]
     fn relu_quantize_matches_two_step() {
