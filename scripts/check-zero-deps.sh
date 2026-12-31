@@ -60,6 +60,7 @@ echo ""
 echo "=== 3. tract stays opt-in and does not pull ort ==="
 fail_if_pkg tract-onnx "--no-default-features" --no-default-features
 fail_if_pkg tract-onnx "default features"
+fail_if_pkg 'tract-.*' "--features infer" --no-default-features --features infer
 require_pkg tract-onnx "--features backend-tract" --features backend-tract
 fail_if_pkg ort "--features backend-tract only" --no-default-features --features backend-tract
 fail_if_pkg ort "--features pipeline-tract,vbx" --no-default-features --features pipeline-tract,vbx
@@ -98,7 +99,8 @@ cat <<'EOF'
 |--------------------------------------|---------------|-------|
 | default = [] library                 | no            | BYO embedder + EnergyVad |
 | vad-earshot                          | no            | pure-Rust VAD; DER Δ vs Silero ~+2.6pp (opt-in only) |
-| backend-tract (no onnx)              | no            | tract-onnx only; **no ort** |
+| infer                                | no            | runtime contracts and CPU settings; no tract or ort |
+| backend-tract                        | no            | tract-onnx only; **no ort** |
 | pipeline-tract + vbx                 | no            | v2 stack without libonnxruntime |
 | cli-tract                            | no            | same CLI bins; tract; no ort |
 | embedder-native                      | no            | hand-written ResNet34 kernels |

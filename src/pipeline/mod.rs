@@ -160,7 +160,7 @@ impl LegacyPipeline {
     /// ```
     ///
     /// Requires features `clusterer` (and `vbx` when using
-    /// [`crate::clusterer::vbx::VbxClusterer`]).
+    /// `crate::clusterer::vbx::VbxClusterer`).
     /// Embeddings still come from the caller's [`Embedder`] (typically
     /// L2-normalized); VBx restores scale via its configured `emb_scale`.
     ///

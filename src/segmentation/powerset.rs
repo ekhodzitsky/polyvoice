@@ -3,8 +3,7 @@
 //!
 //! Slides a 10-second window across the audio with a 2.0s hop (80% overlap),
 //! runs ONNX inference per window, and feeds outputs into `Aggregator`.
-//! Inference goes through [`crate::onnx::InferenceRuntime`]; this module does
-//! not import `ort::`.
+//! Inference goes through [`crate::onnx::InferenceRuntime`] with the Tract backend.
 
 use crate::onnx::{InferenceRuntime, InferenceTensor, NamedTensor, RuntimeSession};
 use crate::segmentation::aggregator::{AggregationConfig, Aggregator, WindowOutput};

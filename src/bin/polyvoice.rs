@@ -356,14 +356,13 @@ fn reject_parent_dir(path: &Path, label: &str) -> Result<()> {
 }
 
 fn inference_backend_label() -> &'static str {
-    #[cfg(feature = "infer")]
+    #[cfg(feature = "backend-tract")]
     {
         match polyvoice::onnx::InferenceBackend::resolve() {
-            #[cfg(feature = "backend-tract")]
             polyvoice::onnx::InferenceBackend::Tract => "tract",
         }
     }
-    #[cfg(not(feature = "infer"))]
+    #[cfg(not(feature = "backend-tract"))]
     {
         "native"
     }

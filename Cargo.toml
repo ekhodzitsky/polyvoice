@@ -72,9 +72,8 @@ default = []
 system-openblas = ["polyvoice-kernels?/system-openblas"]
 # Experimental Apple backend for local-model research; product defaults stay unchanged.
 experimental-darwin-rust = ["polyvoice-kernels?/experimental-darwin-rust"]
-# InferenceRuntime surface (tensors, factory, session trait). No native dylib.
-# Enabled by `backend-tract`. Stages that load ONNX *files* via tract depend
-# on this, not on a concrete engine. The product CLI does not enable `infer`.
+# Runtime contracts, CPU settings and FbankOnnxExtractor for supplied sessions.
+# Loading ONNX files with Tract additionally requires backend-tract.
 infer = []
 # Same v2 stack as pipeline-native, but tract-only inference (ONNX files, no ort).
 pipeline-tract = [
@@ -139,13 +138,11 @@ spectral = ["dep:faer"]
 
 # Powerset speaker segmentation (sherpa-onnx-pyannote-segmentation-3-0).
 # The pure-Rust algorithmic core (decoder, aggregator, hungarian) compiles to
-# wasm32-clean. The ONNX-backed `PowersetSegmenter` additionally requires `infer`.
+# wasm32-clean. The ONNX-backed `PowersetSegmenter` additionally requires `backend-tract`.
 segmentation = []
 
-# ONNX-backed Embedder adapters (CAM++/ResNet34/ERes2NetV2) + docs.rs grouping.
-# The pure-Rust Embedder trait and overlap mask are always compiled
-# (feature-free library BYO path). Enabling this feature alone adds
-# nothing without `infer`; with `backend-tract` it exports CamPlusPlusExtractor etc.
+# The Embedder trait and overlap mask are always available.
+# With backend-tract, this enables CAM++, ResNet34 and ERes2NetV2 adapters.
 embedder = []
 
 # v1.0 Clusterer trait + NME-SC + AHC adapters.
@@ -171,7 +168,7 @@ segmenter-native = ["dep:polyvoice-kernels", "segmentation"]
 
 # Optional pure-Rust earshot VAD (pykeio). Opt-in only — never default.
 # The product segmenter is powerset kernels. Silero ONNX is an optional
-# tract VoiceActivityDetector behind `infer`, not the DER-parity reference.
+# tract VoiceActivityDetector behind `backend-tract`, not the DER-parity reference.
 # Weights are compiled into the earshot crate (no ONNX, no download).
 # Verify default builds stay free of earshot: `cargo tree -e normal | rg earshot`.
 vad-earshot = ["dep:earshot"]

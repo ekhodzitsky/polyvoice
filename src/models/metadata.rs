@@ -253,7 +253,7 @@ pub fn read_onnx_metadata_props(
 
 /// Read custom metadata key/value pairs from an ONNX file.
 ///
-/// Without an inference backend there is no runtime to query, so this is
+/// Without `infer`, ONNX header validation is unavailable. This function is
 /// infallible and always returns an empty map — callers fall through to the
 /// manifest/defaults path.
 #[cfg(not(feature = "infer"))]

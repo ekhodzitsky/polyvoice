@@ -10,7 +10,7 @@
 //!
 //! The model is stateful (LSTM) — hidden state is carried between calls
 //! to `process()` and reset via `reset()`. Inference goes through
-//! [`crate::onnx::InferenceRuntime`]; this module does not import `ort::`.
+//! [`crate::onnx::InferenceRuntime`] with the Tract backend.
 
 use crate::onnx::{InferenceRuntime, InferenceTensor, NamedTensor, RuntimeSession};
 use crate::vad::{VadError, VoiceActivityDetector};

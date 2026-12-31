@@ -33,6 +33,9 @@
 //! `docs/library-mode.md`. WAVE ingest (`wav`) is always-on via `ryf`;
 //! mp3/flac/ogg/m4a need `--features audio-io`.
 //!
+//! **Supplied sessions:** enable `infer`, implement `onnx::InferenceRuntime`
+//! and pass a session pool to `FbankOnnxExtractor::from_runtimes`.
+//!
 //! ## Module organization
 //!
 //! Two intentional pipeline families share math and types:
@@ -88,7 +91,7 @@ pub use segmentation::{
     RawSegment, SegmentationError, Segmenter, WindowOutput,
 };
 
-#[cfg(all(feature = "infer", feature = "segmentation"))]
+#[cfg(all(feature = "backend-tract", feature = "segmentation"))]
 pub use segmentation::{PowersetConfig, PowersetSegmenter};
 
 #[cfg(all(feature = "segmenter-native", feature = "segmentation"))]
@@ -102,7 +105,7 @@ pub mod embedder;
 
 pub use embedder::{DummyExtractor, Embedder, EmbedderError, apply_overlap_mask};
 
-#[cfg(all(feature = "infer", feature = "embedder"))]
+#[cfg(all(feature = "backend-tract", feature = "embedder"))]
 pub use embedder::{CamPlusPlusExtractor, ERes2NetV2Extractor, ResNet34Adapter};
 
 #[cfg(feature = "embedder-native")]
@@ -158,7 +161,7 @@ pub mod pipeline;
 
 #[cfg(all(
     any(
-        feature = "infer",
+        feature = "backend-tract",
         all(feature = "segmenter-native", feature = "embedder-native")
     ),
     feature = "local-models",
@@ -174,7 +177,7 @@ pub mod pipeline_v2;
 /// backend-free consumers use [`pipeline::LegacyPipeline`].
 #[cfg(all(
     any(
-        feature = "infer",
+        feature = "backend-tract",
         all(feature = "segmenter-native", feature = "embedder-native")
     ),
     feature = "local-models",
@@ -204,9 +207,9 @@ pub mod cli_common;
 pub mod vad;
 pub use vad::{EnergyVad, VadConfig, VadError, VoiceActivityDetector, segment_speech};
 
-#[cfg(feature = "infer")]
+#[cfg(feature = "backend-tract")]
 pub mod silero_vad;
-#[cfg(feature = "infer")]
+#[cfg(feature = "backend-tract")]
 pub use silero_vad::SileroVad;
 
 /// Optional pure-Rust earshot VAD. Opt-in via `--features vad-earshot`.

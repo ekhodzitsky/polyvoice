@@ -3,7 +3,7 @@
 
 #[cfg(not(all(
     any(
-        feature = "infer",
+        feature = "backend-tract",
         all(feature = "segmenter-native", feature = "embedder-native")
     ),
     feature = "local-models",

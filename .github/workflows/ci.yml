@@ -456,10 +456,8 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-hack
-      # cli-bin / infer are helper flags with deliberate compile_error backstops
-      # when enabled standalone — exclude them from the powerset (they are still
-      # exercised transitively via cli / cli-tract / pipeline-* combos).
-      - run: cargo hack check --feature-powerset --depth 2 --lib --bins --exclude-features cli-bin,infer
+      # cli-bin requires a CLI pipeline and is exercised via cli and cli-tract.
+      - run: cargo hack check --feature-powerset --depth 2 --lib --bins --exclude-features cli-bin
 
   msrv:
     needs: docs-links
@@ -558,7 +556,9 @@ jobs:
         run: bash scripts/check-zero-deps.sh
       - run: cargo check --no-default-features --lib --locked
       - run: cargo test --no-default-features --lib --locked
-      - run: cargo test --no-default-features --test byo_embedder_library --locked
+      - run: cargo test --no-default-features --features infer --lib --test infer_runtime --locked
+      - run: bash scripts/check-infer-consumer.sh
+      - run: cargo test --no-default-features --test byo_embedder_library --test embedding_features --locked
       - run: cargo clippy --no-default-features --all-targets --locked -- -D warnings
       # Pure-Rust feature combo used by BYO-embedder consumers (clustering + VBx).
       - run: cargo check --no-default-features --features clusterer,vbx --lib --locked

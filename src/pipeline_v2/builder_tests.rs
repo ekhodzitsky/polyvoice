@@ -759,22 +759,40 @@ fn load_as_norm_cohort_bad_file_reports_load_error() {
     ));
 }
 
-#[test]
-fn local_dir_and_registry_agree_on_the_same_artifacts() {
-    let models = repo_file("models/int8");
+fn profile_artifacts() -> Option<(PathBuf, &'static str, PathBuf)> {
+    let (models, segmenter, embedder) = if cfg!(all(
+        feature = "segmenter-native",
+        feature = "embedder-native"
+    )) {
+        (repo_file("models/int8"), "powerset_int8", "resnet34_int8")
+    } else {
+        (
+            repo_file("models"),
+            "powerset_fp32_tract",
+            "wespeaker_resnet34",
+        )
+    };
     let plda = repo_file("fixtures/vbx-plda");
-    if !models.join("powerset_int8.onnx").is_file()
-        || !models.join("resnet34_int8.onnx").is_file()
+    if !models.join(format!("{segmenter}.onnx")).is_file()
+        || !models.join(format!("{embedder}.onnx")).is_file()
         || !plda.join("plda_transform.npy").is_file()
     {
-        eprintln!("skip: local INT8 pair or PLDA fixture missing");
-        return;
+        eprintln!("skip: local {segmenter}, {embedder} or PLDA fixture missing");
+        return None;
     }
+    Some((models, segmenter, plda))
+}
+
+#[test]
+fn local_dir_and_registry_agree_on_the_same_artifacts() {
+    let Some((models, segmenter, plda)) = profile_artifacts() else {
+        return;
+    };
     let local = ModelRegistry::with_local_dir(&models).expect("local dir");
     assert!(!local.allows_download());
     let cache = ModelRegistry::with_cache_dir(&models).expect("cache dir");
-    let lp = local.ensure("powerset_int8").expect("local powerset");
-    let cp = cache.ensure("powerset_int8").expect("cache powerset");
+    let lp = local.ensure(segmenter).expect("local powerset");
+    let cp = cache.ensure(segmenter).expect("cache powerset");
     assert_eq!(lp, cp);
     let cfg = PipelineConfig {
         vbx_plda_dir: Some(plda),

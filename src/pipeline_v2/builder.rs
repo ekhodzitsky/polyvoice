@@ -10,9 +10,16 @@ use crate::resegmentation::Resegmenter;
 use crate::segmentation::Segmenter;
 use crate::types::Profile;
 
-mod native_stages;
-#[cfg(feature = "infer")]
-mod tract_stages;
+// Prefer native stages even when Tract is available for embedder overrides.
+#[cfg(all(feature = "segmenter-native", feature = "embedder-native"))]
+#[path = "builder/native_stages.rs"]
+mod stages;
+#[cfg(all(
+    feature = "backend-tract",
+    not(all(feature = "segmenter-native", feature = "embedder-native"))
+))]
+#[path = "builder/tract_stages.rs"]
+mod stages;
 
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -49,6 +56,18 @@ pub enum ConfigError {
     /// Raised by [`PipelineBuilder::validate`] before any model download.
     #[error("invalid pipeline setting {field}: {detail}")]
     InvalidSetting { field: &'static str, detail: String },
+}
+
+impl ConfigError {
+    fn load(
+        model_id: &'static str,
+        source: impl std::error::Error + Send + Sync + 'static,
+    ) -> Self {
+        Self::Load {
+            model_id,
+            source: Box::new(source),
+        }
+    }
 }
 
 pub struct PipelineBuilder {
@@ -245,7 +264,7 @@ impl PipelineBuilder {
                 })?;
                 let ep = self.config.execution_provider;
                 tracing::info!("pipeline v2 execution provider: {ep:?}");
-                let stages = load_profile_stages(&registry, &self.config)?;
+                let stages = stages::load_profile_stages(&registry, &self.config)?;
                 let clusterer: Box<dyn Clusterer> =
                     build_profile_clusterer(&self.config, &registry)?;
                 // Activate min_cluster_size pruning (this config field was
@@ -289,37 +308,6 @@ struct StagePair {
     embedder: Box<dyn Embedder>,
     segmenter_id: &'static str,
     embedder_id: &'static str,
-}
-
-/// True when native powerset + ResNet34 kernels are compiled in.
-///
-/// `backend-tract` may also be on (measurement builds that swap in CAM++);
-/// native still wins so the product segmenter stays bit-identical. Tract-only
-/// builds (`cli-tract`) do not enable the native features, so they keep the
-/// tract stage loader.
-fn use_native_kernels() -> bool {
-    cfg!(all(
-        feature = "segmenter-native",
-        feature = "embedder-native"
-    ))
-}
-
-fn load_profile_stages(
-    registry: &ModelRegistry,
-    #[cfg_attr(not(feature = "infer"), allow(unused_variables))] config: &PipelineConfig,
-) -> Result<StagePair, ConfigError> {
-    if use_native_kernels() {
-        native_stages::build_native_stages(registry, config)
-    } else {
-        #[cfg(feature = "infer")]
-        {
-            tract_stages::build_onnx_stages(registry, config)
-        }
-        #[cfg(not(feature = "infer"))]
-        {
-            unreachable!("pipeline_v2 without infer always uses native kernels")
-        }
-    }
 }
 
 #[allow(clippy::unwrap_used)]

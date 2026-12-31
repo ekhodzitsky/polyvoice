@@ -26,6 +26,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Use `FbankExtractor::prepare_embedding_into` with `features::FbankWorkspace`
+  and `embedder::normalize_embedding` without enabling any Cargo features.
+- The standalone `infer` feature exposes the runtime contracts, CPU settings
+  and `FbankOnnxExtractor::from_runtimes` for caller-supplied sessions.
+  Enable `backend-tract` explicitly to load ONNX files with the existing
+  `FbankOnnxExtractor::new` constructor.
 - Python `Pipeline.run` keeps flat turn `start`/`end` and also returns
   `schema_version`, `segments`, `turns[].time`, `audio`, `provenance`, and
   `speakers`.

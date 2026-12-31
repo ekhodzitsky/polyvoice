@@ -405,7 +405,7 @@ impl ModelRegistry {
     /// Ensure all six VBx PLDA `.npy` files are present in the cache (SHA-256
     /// verified, optionally minisign-verified when signatures land). Returns the
     /// directory that holds them — pass it to
-    /// [`crate::clusterer::vbx::VbxClusterer::from_dir`].
+    /// `crate::clusterer::vbx::VbxClusterer::from_dir` (feature `vbx`).
     ///
     /// Files land next to other cached models under [`Self::cache_dir`]; their
     /// filenames match the `PldaModel::from_dir` set (`plda_transform.npy`, …).

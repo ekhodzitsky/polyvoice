@@ -8,6 +8,9 @@
 //! - `f_min = 20.0`, `f_max = 7600.0`
 //! - `pre_emphasis = 0.97`
 
+mod workspace;
+pub use workspace::FbankWorkspace;
+
 use realfft::RealFftPlanner;
 use thiserror::Error;
 
@@ -112,15 +115,20 @@ impl FbankConfig {
     }
 }
 
-fn pre_emphasis(samples: &[f32], coeff: f32) -> Vec<f32> {
-    let mut out = Vec::with_capacity(samples.len());
-    if let Some(&first) = samples.first() {
-        out.push(first);
-        for i in 1..samples.len() {
-            out.push(samples[i] - coeff * samples[i - 1]);
-        }
+// The first sample of an overlapping frame depends on the preceding PCM
+// sample, just as when filtering the entire recording before framing.
+fn pre_emphasis(samples: &[f32], start: usize, coeff: f32, out: &mut [f32]) {
+    let Some((first, rest)) = out.split_first_mut() else {
+        return;
+    };
+    *first = if start == 0 {
+        samples[0]
+    } else {
+        samples[start] - coeff * samples[start - 1]
+    };
+    for (dst, pair) in rest.iter_mut().zip(samples[start..].windows(2)) {
+        *dst = pair[1] - coeff * pair[0];
     }
-    out
 }
 
 fn hamming_window(n: usize) -> Vec<f32> {
@@ -132,7 +140,7 @@ fn hamming_window(n: usize) -> Vec<f32> {
 /// Cached log-mel filterbank extractor.
 ///
 /// Reuses the FFT planner, window, and mel-filterbank matrices across calls,
-/// eliminating per-call allocation overhead.
+/// with optional reusable work buffers for speaker embedding inputs.
 pub struct FbankExtractor {
     pub config: FbankConfig,
     r2c: std::sync::Arc<dyn realfft::RealToComplex<f32>>,
@@ -214,38 +222,18 @@ impl FbankExtractor {
             return Ok(Vec::new());
         }
 
-        let win = self.config.win_length;
-        let hop = self.config.hop_length;
-        let n_fft = self.config.n_fft;
-        let n_frames = 1 + (samples.len() - win) / hop;
-        let pre = pre_emphasis(samples, self.config.pre_emphasis);
-        let mut buf = vec![0.0f32; n_fft];
-        let mut spectrum = self.r2c.make_output_vec();
-        let mut power = vec![0.0f32; spectrum.len()];
-        let mut melspec = vec![vec![0.0f32; self.config.n_mels]; n_frames];
+        let count = self.frame_count(samples.len());
+        let mut rows = vec![vec![0.0; self.config.n_mels]; count];
+        FbankWorkspace::default().extract_into(
+            self,
+            samples,
+            rows.iter_mut().map(Vec::as_mut_slice),
+        )?;
+        Ok(rows)
+    }
 
-        for (fi, mel) in melspec.iter_mut().enumerate() {
-            let start = fi * hop;
-            buf[win..].fill(0.0);
-            for i in 0..win {
-                buf[i] = pre[start + i] * self.window[i];
-            }
-            self.r2c
-                .process(&mut buf, &mut spectrum)
-                .map_err(|e| FbankError::Fft(e.to_string()))?;
-            for (p, c) in power.iter_mut().zip(spectrum.iter()) {
-                *p = c.norm_sqr();
-            }
-            for (slot, (off, weights)) in mel.iter_mut().zip(self.mel_bands.iter()) {
-                let mut sum = 0.0f32;
-                for (j, &wt) in weights.iter().enumerate() {
-                    sum += wt * power[off + j];
-                }
-                *slot = sum.max(1e-10).ln();
-            }
-        }
-
-        Ok(melspec)
+    pub(crate) fn frame_count(&self, len: usize) -> usize {
+        1 + len.saturating_sub(self.config.win_length) / self.config.hop_length
     }
 }
 
@@ -254,32 +242,9 @@ impl FbankExtractor {
 /// Subtracts the per-bin mean across all frames. Required by WeSpeaker
 /// models to normalize channel effects.
 pub fn apply_cmvn(frames: &[Vec<f32>]) -> Vec<Vec<f32>> {
-    if frames.is_empty() {
-        return Vec::new();
-    }
-    let n_bins = frames[0].len();
-    let n_frames = frames.len() as f32;
-
-    let mut means = vec![0.0f32; n_bins];
-    for frame in frames {
-        for (i, &v) in frame.iter().enumerate() {
-            means[i] += v;
-        }
-    }
-    for m in &mut means {
-        *m /= n_frames;
-    }
-
-    frames
-        .iter()
-        .map(|frame| {
-            frame
-                .iter()
-                .zip(means.iter())
-                .map(|(&v, &m)| v - m)
-                .collect()
-        })
-        .collect()
+    let mut normalized = frames.to_vec();
+    apply_cmvn_inplace(&mut normalized);
+    normalized
 }
 
 /// Subtract per-bin mean in place (same as [`apply_cmvn`]).
@@ -287,20 +252,28 @@ pub fn apply_cmvn_inplace(frames: &mut [Vec<f32>]) {
     if frames.is_empty() {
         return;
     }
-    let n_bins = frames[0].len();
-    let n_frames = frames.len() as f32;
-    let mut means = vec![0.0f32; n_bins];
-    for frame in frames.iter() {
-        for (i, &v) in frame.iter().enumerate() {
-            means[i] += v;
+    let mut means = vec![0.0; frames[0].len()];
+    bin_means(frames.iter().map(Vec::as_slice), &mut means);
+    subtract_means(frames.iter_mut().map(Vec::as_mut_slice), &means);
+}
+
+fn bin_means<'a>(frames: impl ExactSizeIterator<Item = &'a [f32]>, means: &mut [f32]) {
+    let count = frames.len() as f32;
+    means.fill(0.0);
+    for frame in frames {
+        for (i, &value) in frame.iter().enumerate() {
+            means[i] += value;
         }
     }
-    for m in &mut means {
-        *m /= n_frames;
+    for mean in means {
+        *mean /= count;
     }
-    for frame in frames.iter_mut() {
-        for (v, &m) in frame.iter_mut().zip(means.iter()) {
-            *v -= m;
+}
+
+fn subtract_means<'a>(frames: impl Iterator<Item = &'a mut [f32]>, means: &[f32]) {
+    for frame in frames {
+        for (value, &mean) in frame.iter_mut().zip(means) {
+            *value -= mean;
         }
     }
 }
@@ -375,232 +348,4 @@ fn mel_to_hz(mel: f32) -> f32 {
 
 #[allow(clippy::unwrap_used)]
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    #[cfg_attr(miri, ignore)]
-    fn test_fbank_shape() {
-        let config = FbankConfig::default();
-        let samples = vec![0.0f32; 16000 * 2]; // 2 seconds
-        let extractor = FbankExtractor::new(config);
-        let fb = extractor.extract(&samples).unwrap();
-        assert!(!fb.is_empty());
-        assert!(fb.iter().all(|f| f.len() == config.n_mels));
-    }
-
-    #[test]
-    fn test_fbank_short_audio() {
-        let config = FbankConfig::default();
-        let samples = vec![0.0f32; 100]; // less than win_length
-        let extractor = FbankExtractor::new(config);
-        let fb = extractor.extract(&samples).unwrap();
-        assert!(fb.is_empty());
-    }
-
-    #[test]
-    fn test_pre_emphasis() {
-        let samples = vec![1.0f32, 2.0, 3.0];
-        let pre = pre_emphasis(&samples, 0.97);
-        assert!((pre[1] - (2.0 - 0.97 * 1.0)).abs() < 1e-5);
-    }
-
-    #[test]
-    fn test_hamming_window_sum() {
-        let w = hamming_window(400);
-        let sum: f32 = w.iter().sum();
-        // Hamming window sum is approximately 200 (half of length * 0.5 average? No, average ~0.5)
-        assert!(sum > 150.0 && sum < 250.0);
-    }
-
-    #[test]
-    fn test_apply_cmvn() {
-        let frames = vec![
-            vec![1.0, 2.0, 3.0],
-            vec![3.0, 4.0, 5.0],
-            vec![5.0, 6.0, 7.0],
-        ];
-        let normalized = apply_cmvn(&frames);
-        assert_eq!(normalized.len(), 3);
-        assert!((normalized[0][0] - (-2.0)).abs() < 1e-5);
-        assert!((normalized[1][0] - 0.0).abs() < 1e-5);
-        assert!((normalized[2][0] - 2.0).abs() < 1e-5);
-    }
-
-    #[test]
-    fn test_apply_cmvn_empty() {
-        let frames: Vec<Vec<f32>> = vec![];
-        let normalized = apply_cmvn(&frames);
-        assert!(normalized.is_empty());
-    }
-
-    #[test]
-    fn apply_cmvn_inplace_matches_allocating() {
-        let frames = vec![vec![1.0, 2.0], vec![3.0, 4.0], vec![5.0, 6.0]];
-        let want = apply_cmvn(&frames);
-        let mut got = frames;
-        apply_cmvn_inplace(&mut got);
-        for (a, b) in got.iter().zip(want.iter()) {
-            for (x, y) in a.iter().zip(b.iter()) {
-                assert!((x - y).abs() < 1e-6);
-            }
-        }
-    }
-
-    #[test]
-    #[should_panic(expected = "FbankConfig::hop_length must be > 0")]
-    fn fbank_extractor_rejects_zero_hop_length() {
-        let config = FbankConfig {
-            hop_length: 0,
-            ..Default::default()
-        };
-        let _ = FbankExtractor::new(config);
-    }
-
-    #[test]
-    #[should_panic(expected = "FbankConfig::win_length (500) must be <= n_fft (400)")]
-    fn fbank_extractor_rejects_win_longer_than_n_fft() {
-        let config = FbankConfig {
-            n_fft: 400,
-            win_length: 500,
-            ..Default::default()
-        };
-        let _ = FbankExtractor::new(config);
-    }
-
-    #[test]
-    fn fbank_config_validate_accepts_default() {
-        assert!(FbankConfig::default().validate().is_ok());
-    }
-
-    #[test]
-    fn fbank_config_validate_reports_first_violation() {
-        let config = FbankConfig {
-            hop_length: 0,
-            n_mels: 0,
-            ..Default::default()
-        };
-        let err = config.validate().unwrap_err();
-        match err {
-            FbankError::InvalidConfig(detail) => {
-                assert!(
-                    detail.contains("hop_length"),
-                    "first violation is hop_length, got: {detail}"
-                );
-            }
-            other => panic!("expected InvalidConfig, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn fbank_extractor_try_new_rejects_invalid_config() {
-        let config = FbankConfig {
-            sample_rate: 0,
-            ..Default::default()
-        };
-        match FbankExtractor::try_new(config) {
-            Ok(_) => panic!("expected Err for sample_rate == 0"),
-            Err(e) => assert!(matches!(e, FbankError::InvalidConfig(_))),
-        }
-        assert!(FbankExtractor::try_new(FbankConfig::default()).is_ok());
-    }
-
-    #[test]
-    fn fbank_config_validate_rejects_each_field() {
-        let cases: Vec<FbankConfig> = vec![
-            FbankConfig {
-                n_fft: 0,
-                ..Default::default()
-            },
-            FbankConfig {
-                win_length: 0,
-                ..Default::default()
-            },
-            FbankConfig {
-                n_mels: 0,
-                ..Default::default()
-            },
-            FbankConfig {
-                f_min: f32::NAN,
-                ..Default::default()
-            },
-            FbankConfig {
-                f_min: -1.0,
-                ..Default::default()
-            },
-            FbankConfig {
-                f_max: f32::NAN,
-                ..Default::default()
-            },
-            FbankConfig {
-                f_min: 100.0,
-                f_max: 100.0,
-                ..Default::default()
-            },
-            FbankConfig {
-                f_min: 200.0,
-                f_max: 100.0,
-                ..Default::default()
-            },
-        ];
-        for c in cases {
-            assert!(
-                matches!(c.validate(), Err(FbankError::InvalidConfig(_))),
-                "expected InvalidConfig for {c:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn fbank_error_display_messages() {
-        assert_eq!(
-            FbankError::Fft("boom".into()).to_string(),
-            "fft failed: boom"
-        );
-        assert_eq!(
-            FbankError::Shape("bad".into()).to_string(),
-            "invalid shape: bad"
-        );
-        assert_eq!(
-            FbankError::InvalidConfig("nope".into()).to_string(),
-            "invalid fbank config: nope"
-        );
-    }
-
-    #[test]
-    fn test_pre_emphasis_empty() {
-        assert!(pre_emphasis(&[], 0.97).is_empty());
-    }
-
-    #[test]
-    fn extract_frame_count_matches_hop() {
-        let config = FbankConfig::default();
-        let extractor = FbankExtractor::new(config);
-        let samples = vec![0.01f32; 800];
-        let frames = extractor.extract(&samples).unwrap();
-        assert_eq!(
-            frames.len(),
-            1 + (800 - config.win_length) / config.hop_length
-        );
-        assert!(frames.iter().all(|f| f.len() == config.n_mels));
-        let one = extractor.extract(&samples[..config.win_length]).unwrap();
-        assert_eq!(one.len(), 1);
-    }
-
-    #[test]
-    #[cfg_attr(miri, ignore)]
-    fn fbank_extract_sine_yields_finite_frames() {
-        let config = FbankConfig::default();
-        let extractor = FbankExtractor::new(config);
-        let sr = config.sample_rate as f32;
-        let samples: Vec<f32> = (0..16000)
-            .map(|i| (2.0 * std::f32::consts::PI * 440.0 * i as f32 / sr).sin() * 0.5)
-            .collect();
-        let fb = extractor.extract(&samples).unwrap();
-        assert_eq!(
-            fb.len(),
-            1 + (16000 - config.win_length) / config.hop_length
-        );
-        assert!(fb.iter().all(|frame| frame.iter().all(|v| v.is_finite())));
-    }
-}
+mod tests;

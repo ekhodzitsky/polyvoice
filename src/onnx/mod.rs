@@ -1,25 +1,15 @@
-//! ONNX-file inference through tract, with a session pool.
-//!
-//! # Runtime boundary
-//!
-//! The tract backend lives in private `tract_session` (feature `backend-tract`).
-//! Neural stages outside this module must depend only on [`InferenceRuntime`] /
-//! [`RuntimeSession`] and must **not** import `tract_onnx` directly.
-//!
-//! This module compiles only with `infer`, which requires `backend-tract`.
-//! The product CLI does not enable it. Select tract with env
-//! `POLYVOICE_INFERENCE_BACKEND=tract` or [`InferenceBackend::force`].
+//! Inference contracts, CPU tuning and ONNX header validation (`infer`).
+//! Enable `backend-tract` to load and run ONNX files with Tract.
 
 use std::path::Path;
 
-#[cfg(not(feature = "backend-tract"))]
-compile_error!("feature `infer` requires `backend-tract`");
-
+#[cfg(feature = "backend-tract")]
 mod factory;
 mod runtime;
 #[cfg(feature = "backend-tract")]
 mod tract_session;
 
+#[cfg(feature = "backend-tract")]
 pub use factory::{InferenceBackend, RuntimeSession};
 pub use runtime::{InferenceError, InferenceRuntime, InferenceTensor, NamedTensor, TensorData};
 #[cfg(feature = "backend-tract")]
@@ -30,14 +20,9 @@ pub use crate::types::execution_provider::ExecutionProvider;
 /// Minimum plausible size for an ONNX file (header only).
 pub const ONNX_MIN_HEADER_BYTES: usize = 64;
 
-/// Build an inference session for `model_path`.
-///
-/// This is the one place embedding and segmentation sessions are constructed:
-/// it validates the ONNX header before tract parses the file. Tract always
-/// runs on CPU and ignores [`ExecutionProvider`]. `intra_threads` is accepted
-/// for call-site parity and ignored by tract.
-///
-/// Callers must depend only on [`InferenceRuntime`], not on tract types.
+/// Validate the model header and load a Tract session on CPU.
+/// Tract ignores the provider and thread count.
+#[cfg(feature = "backend-tract")]
 pub fn build_session_with_ep(
     model_path: &Path,
     ep: ExecutionProvider,
@@ -46,18 +31,13 @@ pub fn build_session_with_ep(
     RuntimeSession::from_path(model_path, ep, intra_threads)
 }
 
-/// Resolve the ONNX session-pool size for segmenter / embedder.
-///
-/// Order: `POLYVOICE_SESSION_POOL_SIZE` env (if positive) → `configured` → 1.
-/// Used so operators can tune CPU fan-out without a rebuild; defaults stay
-/// DER-identical (same math, different scheduling only).
+fn positive_env(name: &str) -> Option<usize> {
+    std::env::var(name).ok()?.parse().ok().filter(|&n| n > 0)
+}
+
+/// Use a positive `POLYVOICE_SESSION_POOL_SIZE` override or at least one session.
 pub fn resolve_session_pool_size(configured: usize) -> usize {
-    std::env::var("POLYVOICE_SESSION_POOL_SIZE")
-        .ok()
-        .and_then(|s| s.parse::<usize>().ok())
-        .filter(|&n| n > 0)
-        .unwrap_or(configured.max(1))
-        .max(1)
+    positive_env("POLYVOICE_SESSION_POOL_SIZE").unwrap_or(configured.max(1))
 }
 
 /// Intra-op threads per pooled session: share cores across the pool so N
@@ -65,11 +45,7 @@ pub fn resolve_session_pool_size(configured: usize) -> usize {
 ///
 /// Override with `POLYVOICE_INTRA_THREADS` (positive integer) for host tuning.
 pub fn resolve_intra_threads(pool_size: usize) -> usize {
-    if let Some(n) = std::env::var("POLYVOICE_INTRA_THREADS")
-        .ok()
-        .and_then(|s| s.parse::<usize>().ok())
-        .filter(|&n| n > 0)
-    {
+    if let Some(n) = positive_env("POLYVOICE_INTRA_THREADS") {
         return n;
     }
     let pool = pool_size.max(1);
@@ -78,13 +54,8 @@ pub fn resolve_intra_threads(pool_size: usize) -> usize {
         .unwrap_or(1)
 }
 
-/// Read ONNX `metadata_props` (custom metadata key/value pairs) from `path`.
-///
-/// Tract-only builds validate the header and return an empty map — adapters
-/// then take geometry from the manifest / defaults
-/// (`models::metadata::load_model_config`).
-///
-/// Returns an empty map when the model has no custom props (not an error).
+/// Validate the header and return an empty map. Model geometry comes from
+/// the manifest or caller defaults.
 pub fn read_model_metadata_props(
     path: &Path,
 ) -> Result<std::collections::HashMap<String, String>, OnnxError> {
@@ -94,10 +65,7 @@ pub fn read_model_metadata_props(
 
 /// Errors from ONNX session construction and model metadata reads.
 ///
-/// Replaces `anyhow::Error` in this module's public constructors so callers
-/// can classify load failures without substring matching. Backend error types
-/// (tract errors) are not always `Send + Sync`, so their details are carried as
-/// strings.
+/// Backend-specific failures carry their details as strings.
 #[derive(Clone, thiserror::Error, Debug)]
 pub enum OnnxError {
     /// Structural header validation failed before the backend parsed the file.
@@ -260,8 +228,8 @@ mod tests {
 
     #[test]
     #[cfg_attr(miri, ignore)]
-    fn build_session_with_ep_rejects_garbage_before_ort() {
-        // Validation must run first: garbage never reaches the ort parser.
+    #[cfg(feature = "backend-tract")]
+    fn build_session_with_ep_rejects_garbage_before_tract() {
         let mut tmp = tempfile::NamedTempFile::new().unwrap();
         tmp.write_all(&[0xAB; 64]).unwrap();
         let err = build_session_with_ep(tmp.path(), ExecutionProvider::Cpu, None)
@@ -296,7 +264,6 @@ mod tests {
         assert!(ExecutionProvider::Cpu.is_available());
         assert!(!ExecutionProvider::Nnapi.is_available());
         assert!(!ExecutionProvider::Cuda.is_available());
-        // CoreMl / XnnPack were ort-only EPs; the core crate has no ort.
         assert!(!ExecutionProvider::CoreMl.is_available());
         assert!(!ExecutionProvider::XnnPack.is_available());
     }

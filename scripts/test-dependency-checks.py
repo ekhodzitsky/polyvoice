@@ -35,6 +35,8 @@ if any(flag in args for flag in ['native', '--features cli', '--features ffi']):
     print('polyvoice-kernels v0.1.2')
 if failure == 'leak':
     print('ort v2.0.0-rc.12')
+if '--features infer' in args and failure in ('tract-core', 'ort-sys'):
+    print(f'{failure} v1.0.0')
 """)
             cargo.chmod(0o755)
             return subprocess.run(
@@ -71,6 +73,14 @@ if failure == 'leak':
         result = self.run_gate("check-ort-free.sh", "leak")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("FAIL: ort leaked", result.stdout)
+
+    def test_infer_rejects_backend_dependencies(self):
+        for package in ("tract-core", "ort-sys"):
+            with self.subTest(package=package):
+                result = self.run_gate("check-zero-deps.sh", package)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("--features infer", result.stdout)
+                self.assertIn(f"{package} v1.0.0", result.stdout)
 
 
 if __name__ == "__main__":
