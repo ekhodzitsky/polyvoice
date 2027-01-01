@@ -68,6 +68,7 @@
 
 mod cache;
 mod latency;
+mod process;
 mod stability;
 
 pub use cache::{ArrivalOrderSpeakerCache, AssignResult};
@@ -76,14 +77,9 @@ pub use stability::{label_flip_rate, prefer_current_speaker};
 
 use crate::VadConfig;
 use crate::embedder::{Embedder, EmbedderError};
-use crate::types::{DiarizationConfig, SpeakerTurn, TimeRange};
-use crate::vad::{VadError, VadEvent, VadStateMachine, VoiceActivityDetector};
+use crate::types::{DiarizationConfig, SpeakerTurn};
+use crate::vad::{VadError, VadStateMachine, VoiceActivityDetector};
 use crate::window::WindowBuffer;
-
-/// One hour of 16 kHz mono. Same ceiling as batch `Pipeline::run`
-/// (`pipeline_v2::MAX_AUDIO_SAMPLES`). Repeated here because this module
-/// builds without the v2 feature gate.
-const MAX_AUDIO_SAMPLES: usize = 16_000 * 3_600;
 
 /// Errors from streaming pipeline operations.
 #[derive(Debug, thiserror::Error)]
@@ -134,6 +130,7 @@ pub struct StreamingPipeline<V, E> {
     // Output
     turns: Vec<SpeakerTurn>,
     total_frames: usize,
+    max_audio_samples: usize,
 }
 
 impl<V, E> StreamingPipeline<V, E>
@@ -238,7 +235,6 @@ where
             geometry.min_silence_frames,
             geometry.min_speech_frames,
         );
-
         Ok(Self {
             vad,
             extractor,
@@ -252,6 +248,7 @@ where
             window_buffer: WindowBuffer::new(config.window_samples(), config.hop_samples()),
             turns: Vec::new(),
             total_frames: 0,
+            max_audio_samples: usize::MAX,
         })
     }
 
@@ -292,6 +289,18 @@ where
         Ok(())
     }
 
+    /// Set an inclusive sample limit for this pipeline. By default the stream
+    /// can continue as long as its sample offsets fit in `usize`.
+    ///
+    /// For a one-hour limit at 16 kHz use `with_max_audio_samples(16_000 * 3_600)`.
+    /// Zero accepts only empty input on a fresh pipeline. [`Self::flush`]
+    /// discards a partial frame but retains the count of completed frames.
+    #[must_use]
+    pub fn with_max_audio_samples(mut self, samples: usize) -> Self {
+        self.max_audio_samples = samples;
+        self
+    }
+
     /// Active streaming parameters (window, cache cap, stability knobs).
     pub fn params(&self) -> StreamingParams {
         self.params
@@ -312,140 +321,6 @@ where
         self.cache.len()
     }
 
-    /// Feed a chunk of audio samples and return any newly finalized speaker turns.
-    ///
-    /// The pipeline internally buffers samples until a full VAD frame is available,
-    /// then runs the frame through VAD, speech detection, and — during active speech —
-    /// extracts embeddings and assigns speakers incrementally.
-    ///
-    /// Callers should feed chunks as they arrive from the audio source (e.g. microphone).
-    /// There is no minimum chunk size; sub-frame chunks are buffered transparently.
-    ///
-    /// Returned turns may have `stable: false` (provisional); see module docs.
-    ///
-    /// A chunk that would push accepted audio past one hour at 16 kHz
-    /// (`16_000 * 3_600` samples, the same cap as batch `Pipeline::run`) is
-    /// rejected with [`StreamingError::InvalidParams`] and is not buffered.
-    /// Accepted length is `total_frames * frame_size` plus any partial frame
-    /// still held. A chunk that lands exactly on the cap is accepted.
-    ///
-    /// # VAD frame contract
-    ///
-    /// The detector's native frame size must equal [`VadConfig::frame_size`],
-    /// so each buffered frame yields exactly one probability (see the trait's
-    /// [frame contract](VoiceActivityDetector#frame-contract)). A mismatch is
-    /// rejected with [`StreamingError::VadFrameMismatch`] on the first frame
-    /// instead of silently shifting every derived timestamp.
-    pub fn feed(&mut self, samples: &[f32]) -> Result<Vec<SpeakerTurn>, StreamingError> {
-        let projected = self
-            .total_frames
-            .checked_mul(self.frame_size)
-            .and_then(|n| n.checked_add(self.vad_buffer.len()))
-            .and_then(|n| n.checked_add(samples.len()));
-        if projected.is_none_or(|n| n > MAX_AUDIO_SAMPLES) {
-            let got = projected.map_or_else(|| "overflow".to_string(), |n| n.to_string());
-            return Err(StreamingError::InvalidParams {
-                detail: format!("audio too long: {got} samples exceeds max {MAX_AUDIO_SAMPLES}"),
-            });
-        }
-
-        let mut new_turns = Vec::new();
-        self.vad_buffer.extend_from_slice(samples);
-
-        let frame_size = self.frame_size;
-        while self.vad_buffer.len() >= frame_size {
-            let frame: Vec<f32> = self.vad_buffer.drain(..frame_size).collect();
-            let probs = self.vad.process(&frame)?;
-
-            // Frame-numbering guard: frame indices are converted to sample
-            // offsets as `frame_index * frame_size`, which is only exact when
-            // each `frame_size` block yields exactly one probability. A
-            // detector whose native frame differs from `VadConfig::frame_size`
-            // would silently shift every timestamp, so reject it loudly on
-            // the first offending frame.
-            if probs.len() != 1 {
-                return Err(StreamingError::VadFrameMismatch {
-                    frame_samples: frame_size,
-                    got: probs.len(),
-                });
-            }
-
-            let prob = probs[0];
-            let current_frame = self.total_frames;
-            self.total_frames += 1;
-
-            if let Some(event) = self.vad_state.advance(prob, current_frame) {
-                match event {
-                    VadEvent::SpeechStart { start_frame } => {
-                        self.window_buffer.clear();
-                        self.window_buffer.set_next_start(start_frame * frame_size);
-                    }
-                    VadEvent::SpeechEnd {
-                        start_frame,
-                        end_frame,
-                    } => {
-                        let seg_end_sample = end_frame * frame_size;
-                        if self
-                            .vad_state
-                            .meets_min_speech_duration(start_frame, end_frame)
-                        {
-                            new_turns.extend(self.flush_window_buffer(seg_end_sample)?);
-                        } else {
-                            self.window_buffer.clear();
-                        }
-                    }
-                }
-            }
-
-            if self.vad_state.in_speech() {
-                self.window_buffer.extend(&frame);
-                new_turns.extend(self.try_extract_windows()?);
-            }
-        }
-
-        // Accumulate into the cumulative history exposed by `turns()`. Turns are
-        // produced in increasing start-time order (windows pop sequentially) and
-        // feed() is called in stream order, so global monotonicity is preserved.
-        self.turns.extend(new_turns.iter().cloned());
-        Ok(new_turns)
-    }
-
-    /// Flush any pending audio and return final speaker turns.
-    ///
-    /// This finalizes an in-flight speech region (if any), extracts the last
-    /// embedding window, and clears all internal buffers. After `flush` the
-    /// pipeline is ready to process a new stream (or the same stream after a
-    /// gap) via subsequent `feed` calls.
-    pub fn flush(&mut self) -> Result<Vec<SpeakerTurn>, StreamingError> {
-        let mut new_turns = Vec::new();
-
-        // Discard any trailing sub-frame samples.
-        self.vad_buffer.clear();
-
-        if let Some(VadEvent::SpeechEnd {
-            start_frame,
-            end_frame,
-        }) = self.vad_state.flush(self.total_frames)
-        {
-            if self
-                .vad_state
-                .meets_min_speech_duration(start_frame, end_frame)
-            {
-                let seg_end_sample = end_frame * self.frame_size;
-                new_turns.extend(self.flush_window_buffer(seg_end_sample)?);
-            } else {
-                self.window_buffer.clear();
-            }
-        }
-
-        // Accumulate into the cumulative history exposed by `turns()` (same
-        // monotonicity reasoning as feed()). We deliberately do NOT clear
-        // self.turns here: turns() promises cumulative history; callers wanting a
-        // fresh history construct a new pipeline.
-        self.turns.extend(new_turns.iter().cloned());
-        Ok(new_turns)
-    }
-
     /// Return the number of distinct speakers observed so far.
     pub fn num_speakers(&self) -> usize {
         self.cache.len()
@@ -458,62 +333,8 @@ where
     pub fn turns(&self) -> &[SpeakerTurn] {
         &self.turns
     }
-
-    // -----------------------------------------------------------------------
-    // Internal helpers
-    // -----------------------------------------------------------------------
-
-    /// Extract as many full windows as possible from `window_buffer`.
-    fn try_extract_windows(&mut self) -> Result<Vec<SpeakerTurn>, StreamingError> {
-        let mut turns = Vec::new();
-        let sr_f = self.sample_rate as f64;
-
-        while let Some((start, chunk)) = self.window_buffer.try_pop() {
-            let embedding = self.extractor.embed(&chunk)?;
-            let assigned = self.cache.assign(&embedding);
-            debug_assert!(self.cache.len() <= self.cache.cap());
-            let end = start + chunk.len();
-            turns.push(SpeakerTurn::with_stability(
-                assigned.speaker,
-                TimeRange {
-                    start: start as f64 / sr_f,
-                    end: end as f64 / sr_f,
-                },
-                assigned.stable,
-            ));
-        }
-
-        Ok(turns)
-    }
-
-    /// Zero-pad the trailing `window_buffer`, extract one final embedding, and clear the buffer.
-    fn flush_window_buffer(
-        &mut self,
-        seg_end_sample: usize,
-    ) -> Result<Vec<SpeakerTurn>, StreamingError> {
-        let mut turns = Vec::new();
-        let sr_f = self.sample_rate as f64;
-
-        if let Some((start, padded)) = self.window_buffer.flush() {
-            let embedding = self.extractor.embed(&padded)?;
-            let assigned = self.cache.assign(&embedding);
-            debug_assert!(self.cache.len() <= self.cache.cap());
-            let end = seg_end_sample.min(start + padded.len());
-            turns.push(SpeakerTurn::with_stability(
-                assigned.speaker,
-                TimeRange {
-                    start: start as f64 / sr_f,
-                    end: end as f64 / sr_f,
-                },
-                assigned.stable,
-            ));
-        }
-
-        Ok(turns)
-    }
 }
 
 #[allow(clippy::unwrap_used)]
 #[cfg(test)]
-#[path = "tests.rs"]
 mod tests;
