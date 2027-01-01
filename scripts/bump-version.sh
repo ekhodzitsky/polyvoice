@@ -1,63 +1,75 @@
 #!/usr/bin/env bash
-# Bump version across all project files.
-# Usage: bash scripts/bump-version.sh 0.6.9
+# Bump both releases by default. A Rust-only bump still updates the core
+# path dependency pinned by python/Cargo.lock.
 set -euo pipefail
 
-VERSION="${1:?Usage: bump-version.sh <new-version>}"
+usage() {
+    echo 'Usage: bump-version.sh [--rust-only|--python-only] <new-version>' >&2
+    exit 2
+}
+
+mode=both
+case "${1:-}" in
+    --rust-only|--python-only) mode="$1"; shift ;;
+esac
+[[ $# == 1 ]] || usage
+version="$1"
+number='(0|[1-9][0-9]*)'
+id="($number|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
+semver="^${number}[.]${number}[.]$number(-$id([.]$id)*)?([+][0-9A-Za-z-]+([.][0-9A-Za-z-]+)*)?$"
+[[ "$version" =~ $semver ]] || usage
 
 cd "$(dirname "$0")/.."
 
-echo "Bumping to v${VERSION}..."
+set_version() {
+    sed -i.bak "s/^version = \".*\"/version = \"${version}\"/" "$1"
+    rm "$1.bak"
+}
 
-# 1. Main Cargo.toml
-sed -i.bak "s/^version = \".*\"/version = \"${VERSION}\"/" Cargo.toml
-rm Cargo.toml.bak
+bump_changelog() {
+    local file="$1"
+    if grep -Fq "## [${version}]" "$file"; then
+        return
+    fi
+    awk -v ver="$version" -v date="$(date +%Y-%m-%d)" '
+        /^## \[Unreleased\]/ {
+            print
+            print ""
+            print "## [" ver "] - " date
+            print ""
+            print "### Changed"
+            print ""
+            next
+        }
+        { print }
+    ' "$file" > "$file.tmp"
+    mv "$file.tmp" "$file"
+}
 
-# 2. python/Cargo.toml
-sed -i.bak "s/^version = \".*\"/version = \"${VERSION}\"/" python/Cargo.toml
-rm python/Cargo.toml.bak
-
-# 3. python/pyproject.toml
-sed -i.bak "s/^version = \".*\"/version = \"${VERSION}\"/" python/pyproject.toml
-rm python/pyproject.toml.bak
-
-# 4. tests/cli_smoke_test.rs
-sed -E -i.bak "s/polyvoice [0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?/polyvoice ${VERSION}/" tests/cli_smoke_test.rs
-rm tests/cli_smoke_test.rs.bak
-
-# 4b. tests/der_baseline.json — der_baseline_test asserts crate_version matches
-# the crate version.
-sed -E -i.bak "s/\"crate_version\": \"[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?\"/\"crate_version\": \"${VERSION}\"/" tests/der_baseline.json
-rm tests/der_baseline.json.bak
-
-# 5. Lockfiles — every lockfile that pins the path dependency on the core crate
-# (the workspace root's own plus the standalone crates') goes stale on a version
-# bump; re-resolve just the polyvoice entry in each.
-cargo update -p polyvoice --precise "${VERSION}"
-for MANIFEST in fuzz/Cargo.toml polyvoice-asr-sherpa/Cargo.toml python/Cargo.toml; do
-    cargo update --manifest-path "${MANIFEST}" -p polyvoice --precise "${VERSION}"
-done
-
-# 6. CHANGELOG.md — prepend new section if not present
-if ! grep -q "## \[${VERSION}\]" CHANGELOG.md; then
-    DATE=$(date +%Y-%m-%d)
-    awk -v ver="${VERSION}" -v date="${DATE}" '
-    BEGIN { printed=0 }
-    /^## \[Unreleased\]/ {
-        print
-        print ""
-        print "## [" ver "] - " date
-        print ""
-        print "### Changed"
-        print ""
-        printed=1
-        next
-    }
-    { print }
-    ' CHANGELOG.md > CHANGELOG.md.tmp
-    mv CHANGELOG.md.tmp CHANGELOG.md
+echo "Bumping to v${version} ($mode)..."
+if [[ "$mode" != --rust-only ]]; then
+    set_version python/Cargo.toml
+    set_version python/pyproject.toml
 fi
 
-echo "Done. Review the changes, then commit and tag:"
-echo "  git add -A && git commit -m \"chore(release): bump version to ${VERSION}\""
-echo "  git tag v${VERSION}"
+if [[ "$mode" == --python-only ]]; then
+    cargo update --manifest-path python/Cargo.toml -p polyvoice-python --precise "$version"
+    bump_changelog python/CHANGELOG.md
+else
+    set_version Cargo.toml
+    old='[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?([+][0-9A-Za-z.-]+)?'
+    sed -E -i.bak "s/polyvoice $old/polyvoice $version/" tests/cli_smoke_test.rs
+    rm tests/cli_smoke_test.rs.bak
+    sed -E -i.bak "s/\"crate_version\": \"$old\"/\"crate_version\": \"$version\"/" tests/der_baseline.json
+    rm tests/der_baseline.json.bak
+    for manifest in Cargo.toml fuzz/Cargo.toml polyvoice-asr-sherpa/Cargo.toml python/Cargo.toml; do
+        cargo update --manifest-path "$manifest" -p polyvoice --precise "$version"
+    done
+    bump_changelog CHANGELOG.md
+fi
+
+echo "Done. Review the version and lockfile changes."
+if [[ "$mode" == both ]]; then
+    echo "  git add -A && git commit -m \"chore(release): bump version to ${version}\""
+    echo "  git tag v${version}"
+fi
