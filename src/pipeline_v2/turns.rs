@@ -24,9 +24,36 @@ impl Pipeline {
         } else {
             sources.iter().map(|s| s.time.duration()).collect()
         };
-        Ok(self
+        self.cluster_with_durations(embeddings, &durations)
+    }
+
+    /// A custom clusterer supplies indices for dense buffers on both paths.
+    /// Bound them before computing max(label) + 1 or indexing by speaker.
+    pub(super) fn cluster_with_durations(
+        &self,
+        embeddings: &[Vec<f32>],
+        durations: &[f64],
+    ) -> Result<Vec<usize>, PipelineError> {
+        let labels = self
             .clusterer
-            .cluster_with_durations(embeddings, &durations)?)
+            .cluster_with_durations(embeddings, durations)?;
+        let expected = embeddings.len();
+        if labels.len() != expected {
+            return Err(ClustererError::AlgorithmFailed {
+                detail: format!(
+                    "clusterer returned {} labels for {expected} embeddings",
+                    labels.len()
+                ),
+            }
+            .into());
+        }
+        if let Some(label) = labels.iter().find(|&&label| label >= expected) {
+            return Err(ClustererError::AlgorithmFailed {
+                detail: format!("cluster label {label} out of range for {expected} embeddings"),
+            }
+            .into());
+        }
+        Ok(labels)
     }
 
     /// Keep centroid construction and speaker mapping outside the measured resegmentation.
@@ -181,6 +208,7 @@ impl Pipeline {
             return Ok(None);
         }
         let mut emb = self.embedder.embed(&samples[start_idx..end_idx])?;
+        self.validate_dimension(&emb)?;
         if !emb.iter().all(|v| v.is_finite()) {
             return Ok(None);
         }

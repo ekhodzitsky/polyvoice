@@ -95,7 +95,7 @@ fn expand_embed_units_splits_long_keeps_short() {
     );
 }
 
-fn pipeline_with_segments(segs: Vec<crate::segmentation::RawSegment>) -> Pipeline {
+pub(super) fn pipeline_with_segments(segs: Vec<crate::segmentation::RawSegment>) -> Pipeline {
     pipeline_with_embedder(segs, Box::new(MockEmbedder::default()))
 }
 

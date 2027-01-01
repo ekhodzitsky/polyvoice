@@ -146,9 +146,7 @@ impl Pipeline {
 
         let t = std::time::Instant::now();
         let durations: Vec<f64> = units.iter().map(|u| u.duration).collect();
-        let mut labels = self
-            .clusterer
-            .cluster_with_durations(&embeddings, &durations)?;
+        let mut labels = self.cluster_with_durations(&embeddings, &durations)?;
         reconstruct::repair_window_conflicts(&units, &embeddings, &mut labels);
         timings.clustering_secs = t.elapsed().as_secs_f64();
 

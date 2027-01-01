@@ -32,9 +32,11 @@ impl Pipeline {
         time: TimeRange,
         overlaps: &[(TimeRange, u8, u8)],
     ) -> Vec<f32> {
-        if let Some(min) = self.clean_mask_fallback_secs
-            && clean_speech_secs(time, overlaps) < min
-        {
+        // A NaN threshold never qualifies for masking, as in 1.1.
+        let use_mask = self
+            .clean_mask_fallback_secs
+            .is_none_or(|min| clean_speech_secs(time, overlaps) >= min);
+        if !use_mask {
             return chunk.to_vec();
         }
         let local: Vec<_> = overlaps
@@ -69,6 +71,7 @@ impl Pipeline {
         let mut embeddings = Vec::with_capacity(paired);
         let mut sources = Vec::with_capacity(paired);
         for (index, (unit, mut row)) in units.into_iter().zip(batch).enumerate() {
+            self.validate_dimension(&row)?;
             if !row.iter().all(|v| v.is_finite()) {
                 tracing::warn!(index, "skipping non-finite embedding");
                 continue;
@@ -102,11 +105,51 @@ impl Pipeline {
         Ok((rows, units))
     }
 
+    pub(super) fn validate_dimension(&self, row: &[f32]) -> Result<(), EmbedderError> {
+        if !self.config.strict_inference {
+            return Ok(());
+        }
+        let expected = self.embedder.dim();
+        if expected == 0 {
+            return Err(EmbedderError::InferenceFailed {
+                detail: "embedder declared a zero dimension".into(),
+            });
+        }
+        if row.len() != expected {
+            return Err(EmbedderError::DimMismatch {
+                expected,
+                actual: row.len(),
+            });
+        }
+        Ok(())
+    }
+
     fn inference_issue(&self, detail: String) -> Result<(), PipelineError> {
         if self.config.strict_inference {
             return Err(EmbedderError::InferenceFailed { detail }.into());
         }
         tracing::warn!("{detail}");
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mask_requires_clean_duration_to_meet_threshold() {
+        let mut pipeline = super::super::tests::pipeline_with_segments(Vec::new());
+        let time = TimeRange {
+            start: 0.0,
+            end: 1.0,
+        };
+        let pcm = [1.0; 8];
+        for threshold in [f64::NAN, 0.1] {
+            pipeline.clean_mask_fallback_secs = Some(threshold);
+            assert_eq!(pipeline.mask_chunk(&pcm, time, &[(time, 0, 1)]), pcm);
+        }
+        pipeline.clean_mask_fallback_secs = Some(0.0);
+        assert_eq!(pipeline.mask_chunk(&pcm, time, &[(time, 0, 1)]), [0.0; 8]);
     }
 }

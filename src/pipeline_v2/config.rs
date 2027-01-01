@@ -39,7 +39,7 @@ pub struct PipelineConfig {
     /// `0` up to `1`; a raw [`.config()`](crate::pipeline_v2::PipelineBuilder::config)
     /// value of `0` is rejected.
     pub embedder_pool_size: usize,
-    /// Reject mismatched embedding counts, batches with no finite rows and
+    /// Reject invalid embedding dimensions, mismatched counts, batches with no finite rows and
     /// requests to reconstruct without window posteriors. Defaults to false
     /// for compatibility with 1.1.0. Errors returned by stages always propagate.
     pub strict_inference: bool,

@@ -93,11 +93,7 @@ fn strict_reconstruction_rejects_bad_batches_before_clustering() {
     for values in [vec![1.0], vec![f32::NAN; 2]] {
         let mut p = batch_pipeline(&values);
         p.config.strict_inference = true;
-        let mut logits = vec![0.0; 70];
-        for frame in logits.chunks_mut(7) {
-            frame[4] = 10.0;
-        }
-        let window = WindowOutput::new(0.0, 1.0, logits, 10).unwrap();
+        let window = two_speaker_window();
         let err = p
             .run_reconstruct(&pcm, vec![window], StageTimings::default())
             .unwrap_err();
@@ -105,5 +101,78 @@ fn strict_reconstruction_rejects_bad_batches_before_clustering() {
             err,
             PipelineError::Embedding(EmbedderError::InferenceFailed { .. })
         ));
+    }
+}
+
+fn two_speaker_window() -> WindowOutput {
+    let mut logits = vec![0.0; 70];
+    for frame in logits.chunks_mut(7) {
+        frame[4] = 10.0;
+    }
+    WindowOutput::new(0.0, 1.0, logits, 10).unwrap()
+}
+
+#[test]
+fn strict_checks_each_batch_row_before_normalization() {
+    let pcm = vec![0.0; 48000];
+    for width in [0, 1, 3] {
+        let mut p = batch_pipeline(&[1.0; 2]);
+        p.embedder = Box::new(Batch(vec![vec![1.0; 2], vec![1.0; width]]));
+        p.config.strict_inference = true;
+        for result in [
+            p.run_with_timings(&pcm, p.config.sample_rate),
+            p.run_reconstruct(&pcm, vec![two_speaker_window()], StageTimings::default()),
+        ] {
+            assert!(matches!(result, Err(PipelineError::Embedding(
+                EmbedderError::DimMismatch { expected: 2, actual }
+            )) if actual == width));
+        }
+    }
+}
+
+#[test]
+fn strict_rejects_zero_declared_dimension() {
+    let mut p = batch_pipeline(&[1.0; 2]);
+    p.embedder = Box::new(MockEmbedder { embedding: vec![] });
+    p.config.strict_inference = true;
+    assert!(matches!(
+        p.run(&vec![0.0; 48000], p.config.sample_rate),
+        Err(PipelineError::Embedding(
+            EmbedderError::InferenceFailed { .. }
+        ))
+    ));
+}
+
+// Deliberately violate Clusterer's postconditions. MockClusterer itself
+// rejects length mismatches, so it cannot exercise the consumer's check.
+struct InvalidLabels(Vec<usize>);
+
+impl Clusterer for InvalidLabels {
+    fn cluster(&self, _: &[Vec<f32>]) -> Result<Vec<usize>, ClustererError> {
+        Ok(self.0.clone())
+    }
+
+    fn max_clusters(&self) -> usize {
+        2
+    }
+}
+
+#[test]
+fn invalid_cluster_labels_cannot_size_dense_reconstruction_buffers() {
+    let pcm = vec![0.0; 48000];
+    for labels in [vec![], vec![0], vec![0, 1, 2], vec![0, usize::MAX]] {
+        let mut p = batch_pipeline(&[1.0; 2]);
+        p.clusterer = Box::new(InvalidLabels(labels));
+        for result in [
+            p.run_with_timings(&pcm, p.config.sample_rate),
+            p.run_reconstruct(&pcm, vec![two_speaker_window()], StageTimings::default()),
+        ] {
+            assert!(matches!(
+                result,
+                Err(PipelineError::Clustering(
+                    ClustererError::AlgorithmFailed { .. }
+                ))
+            ));
+        }
     }
 }
