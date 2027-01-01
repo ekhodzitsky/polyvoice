@@ -318,7 +318,7 @@ jobs:
           LOOM_MAX_PREEMPTIONS: 3
 
   # Check each supported feature set against the last stable release.
-  # The 1.1.0 baseline is pinned in the script because it has no v* tag.
+  # The 1.2.0 baseline is pinned in the script because it has no v* tag.
   # The probe run hides frozen entry points in a scratch copy and requires
   # the gate to report them.
   semver-checks:
@@ -338,7 +338,7 @@ jobs:
       - run: bash scripts/check-semver.sh
       - run: bash scripts/check-semver.sh --probe
       - name: Check kernel compatibility with the published crate
-        run: cargo semver-checks check-release -p polyvoice-kernels --baseline-version 0.1.4 --default-features --release-type minor
+        run: cargo semver-checks check-release -p polyvoice-kernels --baseline-version 0.1.5 --default-features --release-type minor
 
   audit:
     needs: docs-links
@@ -381,8 +381,8 @@ jobs:
           tool: cargo-semver-checks
       - name: Check both Apple kernel APIs against the published crate
         run: |
-          cargo semver-checks check-release -p polyvoice-kernels --baseline-version 0.1.4 --default-features --release-type minor
-          cargo semver-checks check-release -p polyvoice-kernels --baseline-version 0.1.4 --default-features --current-features experimental-darwin-rust --release-type minor
+          cargo semver-checks check-release -p polyvoice-kernels --baseline-version 0.1.5 --default-features --release-type minor
+          cargo semver-checks check-release -p polyvoice-kernels --baseline-version 0.1.5 --default-features --current-features experimental-darwin-rust --release-type minor
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'

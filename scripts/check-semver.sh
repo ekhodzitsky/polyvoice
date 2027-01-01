@@ -45,14 +45,14 @@ command -v cargo-semver-checks >/dev/null || {
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
-# 1.1.0 was published without a v* tag. Ignore older tags and pre-releases.
+# 1.2.0 was published without a v* tag. Ignore older tags and pre-releases.
 # Skip tags on HEAD to keep release CI from comparing the candidate to itself.
 published_baseline() {
-    local pinned=28bf637dd31fb5dbd63a591e749640ff4ba4b29d tag
+    local pinned=cb9ec686cf6daca910438cc17868f8efe4722f3a tag
     tag=$(git tag --merged HEAD --no-contains HEAD --sort=-version:refname |
         awk -F. '/^v[0-9]+[.][0-9]+[.][0-9]+$/ {
             major = substr($1, 2) + 0
-            if (major > 1 || (major == 1 && ($2 > 1 || ($2 == 1 && $3 > 0)))) {
+            if (major > 1 || (major == 1 && ($2 > 2 || ($2 == 2 && $3 > 0)))) {
                 if (!found) print
                 found = 1
             }

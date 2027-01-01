@@ -82,12 +82,12 @@ The CLI rejects `--legacy`; it is not a supported runtime fallback.
 
 ## Semver gate
 
-The crates.io-only 1.1.0 release has no Git tag. The baseline is
-`28bf637dd31fb5dbd63a591e749640ff4ba4b29d` until a newer reachable stable
+The crates.io-only 1.2.0 release has no Git tag. The baseline is
+`cb9ec686cf6daca910438cc17868f8efe4722f3a` until a newer reachable stable
 `vX.Y.Z` tag exists. Tags on the candidate itself and prerelease tags are
 excluded. To compare another revision, set `SEMVER_BASELINE=<rev>`.
 For a future crates.io-only release update the pinned SHA and its regression
-test. Kernel compatibility is checked against the published 0.1.4 API.
+test. Kernel compatibility is checked against the published 0.1.5 API.
 
 | Set | Features |
 |-----|----------|

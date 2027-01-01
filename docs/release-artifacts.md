@@ -139,7 +139,7 @@ requirement for Darwin performance timing.
 ## Published dependency prerequisite
 
 Rust 1.2.0 requires `polyvoice-kernels` 0.1.5 or a compatible patch.
-Both packages are distributed through crates.io only. Publish kernels first,
+Both packages were published from `cb9ec68` on crates.io only. Publish kernels first,
 then verify the packaged core against the registry with no staging patch.
 
 Rust 1.1.0 requires at least `polyvoice-kernels` 0.1.4. Both were published
@@ -162,7 +162,7 @@ publishes kernels automatically or silently weakens this prerequisite.
 
 The 0.1.3 package audit found and restored the public
 `POWERSET_MIN_SAMPLES` export from 0.1.2. CI compares against the published
-0.1.4 API on Linux and on both Apple backends. The kernel archive includes
+0.1.5 API on Linux and on both Apple backends. The kernel archive includes
 the MIT copyright/license notice and a backend/dependency README. The 0.1.5 release adds
 packed x86-64 INT8 kernels and preserves the default backend selection.
 

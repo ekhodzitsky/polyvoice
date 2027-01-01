@@ -10,7 +10,7 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-PUBLISHED = "28bf637dd31fb5dbd63a591e749640ff4ba4b29d"
+PUBLISHED = "cb9ec686cf6daca910438cc17868f8efe4722f3a"
 
 
 class SemverPolicy(unittest.TestCase):
@@ -48,9 +48,9 @@ exit 1
         path.write_text("#!/bin/sh\n" + body + "\n")
         path.chmod(0o755)
 
-    def check(self, result="clean", version="1.2.0", declared=True, **kwargs):
+    def check(self, result="clean", version="1.2.1", declared=True, **kwargs):
         manifest = (ROOT / "Cargo.toml").read_text()
-        previous = kwargs.pop("previous", "1.1.0")
+        previous = kwargs.pop("previous", "1.2.0")
         base = re.sub(r'^version = .*', f'version = "{previous}"', manifest, count=1, flags=re.M)
         (self.root / "base/Cargo.toml").write_text(base)
         manifest = re.sub(r'^version = .*', f'version = "{version}"', manifest, count=1, flags=re.M)
@@ -74,8 +74,9 @@ exit 1
         self.assertTrue(any("--features backend-tract" in line for line in calls))
 
     def test_latest_stable_tag_or_explicit_revision(self):
-        tags = "v2.0.0-rc.1\nv1.2.0\nv1.0.0"
-        self.assertIn("baseline: v1.2.0 ", self.check(TAGS=tags).stdout)
+        tags = "v2.0.0-rc.1\nv1.2.1\nv1.0.0"
+        self.assertIn("baseline: v1.2.1 ", self.check(TAGS=tags).stdout)
+        self.assertIn(PUBLISHED, self.check(TAGS="v1.2.0\nv1.1.9\nv1.0.0").stdout)
         self.assertIn("baseline: explicit ", self.check(TAGS=tags, SEMVER_BASELINE="explicit").stdout)
 
     def test_older_override_skips_only_unbuildable_standalone_infer(self):
