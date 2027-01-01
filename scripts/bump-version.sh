@@ -19,6 +19,18 @@ id="($number|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
 semver="^${number}[.]${number}[.]$number(-$id([.]$id)*)?([+][0-9A-Za-z-]+([.][0-9A-Za-z-]+)*)?$"
 [[ "$version" =~ $semver ]] || usage
 
+# A wheel version must also be valid PEP 440. Cargo accepts extra prerelease
+# labels such as "experimental" that would make pyproject.toml unusable.
+if [[ "$mode" != --rust-only ]]; then
+    pre='([.-]?(alpha|a|beta|b|preview|pre|rc|c)[.-]?[0-9]*)?'
+    post='(-[0-9]+|[.-]?(post|rev|r)[.-]?[0-9]*)?'
+    dev='([.-]?dev[.-]?[0-9]*)?'
+    build='([+][a-z0-9]+([.-][a-z0-9]+)*)?'
+    pep440="^[0-9]+[.][0-9]+[.][0-9]+${pre}${post}${dev}${build}$"
+    normalized=$(printf '%s' "$version" | LC_ALL=C tr '[:upper:]' '[:lower:]')
+    [[ "$normalized" =~ $pep440 ]] || usage
+fi
+
 cd "$(dirname "$0")/.."
 
 set_version() {
@@ -36,9 +48,6 @@ bump_changelog() {
             print
             print ""
             print "## [" ver "] - " date
-            print ""
-            print "### Changed"
-            print ""
             next
         }
         { print }

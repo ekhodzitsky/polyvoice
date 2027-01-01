@@ -29,6 +29,8 @@ class VersionBumpTests(unittest.TestCase):
             (folder / 'src').mkdir(parents=True)
             (folder / 'src/lib.rs').touch()
             manifest = f'[package]\nname = "{name}"\nversion = "{version}"\nedition = "2024"\n'
+            # Keep the fixture independent even with TMPDIR inside the workspace.
+            manifest += '[workspace]\n'
             if directory:
                 manifest += '[dependencies]\npolyvoice = { path = ".." }\n'
             (folder / 'Cargo.toml').write_text(manifest)
@@ -66,6 +68,7 @@ class VersionBumpTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.check_versions(new, new)
         self.assertIn(f'## [{new}]', self.read('CHANGELOG.md'))
+        self.assertNotIn('### Changed', self.read('CHANGELOG.md'))
         self.assertIn(f'git tag v{new}', result.stdout)
 
     def test_stable_to_candidate(self):
@@ -73,6 +76,26 @@ class VersionBumpTests(unittest.TestCase):
 
     def test_candidate_to_candidate(self):
         self.shared_bump('1.0.0-rc.1', '1.0.0-rc.2')
+
+    def test_python_prereleases(self):
+        self.fixture('1.1.0', '1.0.0')
+        for suffix in ['dev.1', 'alpha.1', 'beta.2', 'rc.1', 'RC2']:
+            version = f'1.1.0-{suffix}'
+            with self.subTest(version=version):
+                result = self.bump('--python-only', version)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.check_versions('1.1.0', version)
+
+    def test_rust_accepts_custom_prerelease_and_preserves_sections(self):
+        self.fixture('1.1.0', '1.0.0')
+        body = '### Added\n\n- One.\n\n### Changed\n\n- Two.\n'
+        (self.root / 'CHANGELOG.md').write_text('## [Unreleased]\n\n' + body)
+        result = self.bump('--rust-only', '1.2.0-experimental.1')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.check_versions('1.2.0-experimental.1', '1.0.0')
+        text = self.read('CHANGELOG.md')
+        self.assertEqual(text.count('### Changed'), 1)
+        self.assertTrue(text.endswith(body))
 
     def test_rust_only(self):
         self.fixture('1.1.0', '1.0.0')
@@ -104,7 +127,9 @@ class VersionBumpTests(unittest.TestCase):
         before = snapshot()
         for args in [(), ('--unknown', '1.0.0'), ('--rust-only',), ('1.0.0', '1.1.0'),
                      ('--python-only', '--rust-only', '1.0.0'), ('v1.0.0',),
-                     ('1.0',), ('1.0.0/invalid',), ('01.0.0',), ('1.0.0-rc..1',), ('1.0.0-rc.01',)]:
+                     ('1.0',), ('1.0.0/invalid',), ('01.0.0',), ('1.0.0-rc..1',), ('1.0.0-rc.01',),
+                     ('1.2.0-experimental',), ('--python-only', '1.0.1-experimental'),
+                     ('--python-only', '1.0.1+bad--local')]:
             with self.subTest(args=args):
                 self.assertNotEqual(self.bump(*args).returncode, 0)
                 self.assertEqual(before, snapshot())
