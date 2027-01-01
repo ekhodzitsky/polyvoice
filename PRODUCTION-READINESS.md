@@ -1,5 +1,10 @@
 # Production readiness and the 1.0 contract
 
+The Rust-only [1.1.0 release](https://crates.io/crates/polyvoice/1.1.0)
+at `28bf637` added supplied runtime sessions and reusable Fbank buffers.
+Validation covered local consumers and Vox-3. The full platform evidence
+below belongs to 1.0.0. Python and prebuilt binaries remain at 1.0.0.
+
 **Released: 1.0.0 on 2026-10-01. Verdict: GO for the native CPU batch product.**
 The qualified release revision is `80bf4b1f95f8ca43b8f9351d717eddd72ac5f9cb`.
 Later documentation or CI changes on `master` do not redefine that immutable

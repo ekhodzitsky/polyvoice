@@ -36,6 +36,12 @@ CI enforces that `ort` never appears in the normal dependency graph for
 | Word midpoint labeling | `labeling::{speaker_at, speaker_at_stable, assign_speakers_by_midpoint, label_words, UncoveredPolicy}` | STT product join; see module docs for offline vs streaming |
 | Example / tests | `examples/byo_embedder`, `tests/byo_embedder_library` | Mock `Embedder`, offline + streaming |
 
+The streaming constructors accept continuous input by default. In the development tree, use
+`pipeline.with_max_audio_samples(16_000 * 3_600)` for a one-hour cap at
+16 kHz. The cap counts processed frames and the current partial frame.
+`flush()` discards the partial frame and retains the timeline and turn
+history. A rejected chunk leaves buffered input unchanged.
+
 ### Feature-gated pure-Rust (no `ort`)
 
 These features compile algorithmic cores without pulling `ort`. Some also have

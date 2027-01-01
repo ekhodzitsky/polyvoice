@@ -7,34 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Breaking
-
-- CLI help no longer describes `--legacy` as a mode that ignores other flags.
-  `--legacy` and `polyvoice-bench --pipeline legacy` are rejected.
-  `--latency-preset` sets the embedding window only. `polyvoice-bench
-  --min-cluster-secs` is rejected instead of being ignored.
-  `polyvoice-measure streaming` and `vad-parity` help states that those
-  commands fail.
-- `StreamingPipeline::feed` rejects a chunk that would push accepted audio
-  past one hour at 16 kHz (`16_000 * 3_600` samples). The chunk is not
-  buffered. The error is the existing `StreamingError::InvalidParams`. A
-  chunk that lands exactly on the cap is still accepted.
-- `Pipeline::run` returns an embedding error when every embedding in a
-  non-empty batch is non-finite, or when `embed_batch` returns a different
-  count than the units it was given. Those inputs used to succeed with no
-  turns.
-
 ### Added
 
+- Use `StreamingPipeline::with_max_audio_samples` to opt into a limit across
+  chunks. The default continues past one hour as in 1.1.0. Sample position
+  overflow is rejected before buffering.
+- Set `PipelineConfig::strict_inference` to reject a mismatched batch length,
+  a batch with no finite rows or missing reconstruction windows. The default
+  keeps the 1.1.0 behavior and logs diagnostics. The benchmark enables strict
+  checks to avoid treating inference failures as silence.
+- MCP `verbosity=canonical` returns numeric speaker IDs, labels, segments,
+  turns, audio metadata and provenance. The default summary and detailed
+  string speaker labels remain compatible with 1.1.0.
 - Python `Pipeline.run` keeps flat turn `start`/`end` and also returns
   `schema_version`, `segments`, `turns[].time`, `audio`, `provenance`, and
   `speakers`.
 
 ### Changed
 
-- MCP `polyvoice.diarize` always returns `segments` and `turns`.
-  `turns[].speaker` is the numeric id. The `SPEAKER_NN` string is `label`.
-  `verbosity` is still accepted and no longer drops turns.
+- The v2 benchmark accepts `--min-cluster-secs` and warns that it has no
+  effect. CLI help clarifies that `--legacy` is unavailable and that
+  `--latency-preset` sets only the embedding window.
+- Tract validates the requested profile and required signatures before
+  loading only the two FP32 graphs it runs.
 
 ### Fixed
 
@@ -48,8 +43,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An empty-speech result, and a result that stays empty because every unit
   was too short to embed, records audio duration, sample rate, and the same
   provenance.
-- `experimental.reconstruct` fails when the segmenter has no window
-  posteriors, instead of running ordinary segmentation.
 - Hashing a local model stops at the download cap: `2 ×` the declared size
   when that size is positive, otherwise 1 GiB, and the product is clamped to
   1 GiB. A regular file past the cap is an I/O error and is not hashed. A
@@ -71,13 +64,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Native powerset stores `experimental.binarization` on its aggregator when
   the field is set. The default stays unset.
 - Symphonia decode fails after 32 consecutive soft errors.
-- CLI `--models-cache` and `--vbx-plda-dir` reject a `..` path component
-  before the registry opens. A name such as `foo..bar` is accepted. Absolute
-  paths stay valid.
+- CLI `--models-cache` rejects parent directory components, including
+  non-UTF-8 paths. A name such as `foo..bar` and relative paths to read-only
+  PLDA data remain valid.
 - With `POLYVOICE_MCP_ROOT` set, a path whose nearest existing ancestor is
   outside that root is rejected as outside the root whether or not the leaf
   exists. A missing file inside the root is still reported as missing.
-- MCP `polyvoice.diarize` maps an unsupported sample rate to code 1, audio
+- In canonical mode MCP maps an unsupported sample rate to code 1, audio
   past the length cap to code 3, and a registry failure to code 30. Other
   pipeline failures stay code 11. The C run path maps an over-long pipeline
   error to `AudioTooLong`.

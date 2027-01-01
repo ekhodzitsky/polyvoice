@@ -236,10 +236,22 @@ CLI-parity default. `cli` is `pipeline-native` + `vbx`.
 | `embed_window_secs` | `None` | `Some(w)` = dense windows inside segments |
 | `as_norm` | `None` | **AHC only** — AS-norm z-scores vs imposter cohort |
 | `domain` | `None` | **AHC only** — calibrated profile (`voxconverse` / `ami` / `callhome`) |
+| `strict_inference` (unreleased) | `false` | Reject invalid batch counts, batches without a finite embedding and missing reconstruction windows |
 | `execution_provider` | `auto()` | Native product accepts `auto` or CPU; other providers are rejected before model loading |
 
-`run` rejects sample rates other than the config rate and audio longer than
-`MAX_AUDIO_SAMPLES` (~1 hour @ 16 kHz) with `PipelineError::AudioTooLong`.
+Batch `run` checks the configured sample rate and the inclusive
+`max_audio_samples` limit (one hour at 16 kHz by default). The independent
+streaming API has no duration cap by default. The next release adds
+`StreamingPipeline::with_max_audio_samples`.
+
+The default primary path pairs segments and embeddings in order up to the
+shorter length, skips non-finite rows and permits an empty result. With
+`strict_inference = true` a count mismatch or a nonempty batch with no finite
+row returns `PipelineError::Embedding`. The strict reconstruction path applies
+the same checks. If requested windows are unavailable, the default falls back
+to segmentation and strict mode reports a segmentation error. Explicit errors
+from an embedder propagate in both modes. A caller-supplied clusterer has an
+empty provenance ID.
 
 ### AS-norm and domain profiles (0.15)
 
@@ -277,6 +289,19 @@ cfg.as_norm = Some(AsNormConfig::new(
 | `--cohort PATH` | Imposter cohort `.npy` (implies / pairs with `--as-norm`) |
 | `--domain-profile voxconverse\|ami\|callhome` | Calibrated AHC profile (AHC only) |
 | `--legacy` | Rejected; BYO offline processing is available through the Rust `LegacyPipeline` API |
+
+The CLI accepts relative `--vbx-plda-dir` paths. The writable model cache
+rejects `..` components. The v2 benchmark accepts `--min-cluster-secs` with
+a warning and enables strict inference.
+
+### MCP output (development tree)
+
+`polyvoice.diarize` keeps the speaker summary by default. With
+`verbosity="detailed"`, `turns[].speaker` is a string and `speaker_id` is
+numeric. With `verbosity="canonical"`, `speaker` is numeric, `label` carries
+the string and the response includes segments, audio, provenance and turns.
+Only canonical mode maps pipeline sample rate, length and registry errors
+to codes 1, 3 and 30. The earlier modes keep pipeline error code 11.
 
 ### `PipelineBuilder` (v2 — production)
 
