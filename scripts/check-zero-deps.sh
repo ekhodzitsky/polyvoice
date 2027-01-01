@@ -1,15 +1,14 @@
 #!/usr/bin/env bash
 # Zero-dependency aspiration gate for polyvoice.
 #
-# Layers checked (normal dependency graph only, `-e normal`):
+# The core budget includes build dependencies; runtime exclusions use normal edges.
+#   0. At most 23 external package versions for core and supplied sessions
 #   1. No `ort` in intentional pure-Rust library combos (delegates to check-ort-free.sh)
 #   2. No `earshot` without feature `vad-earshot`
 #   3. No `tract` without feature `backend-tract`; `backend-tract` /
 #      `pipeline-tract` must not pull `ort`
 #
-# This freezes *invariants* so regressions reintroduce native deps into the
-# BYO / product kernel surfaces. Production CLI is kernels (`cli`); this
-# crate has no `ort`. Tract is opt-in (`backend-tract` / `cli-tract`).
+# The production CLI uses native kernels. Tract is opt-in via backend-tract or cli-tract.
 # An **opt-in** pure-Rust v2 path exists (backend-tract + powerset rewrite +
 # FP32 ResNet) — see docs/strategy/zero-deps.md — but is not product default.
 set -euo pipefail
@@ -44,13 +43,45 @@ require_pkg() {
   echo "OK: ${pkg} present in ${label}"
 }
 
+# Count name/version pairs, ignoring repeated nodes, proc-macro annotations
+# and the root package. Tests and workspace siblings are separate consumers.
+check_core_budget() {
+  local label="$1" graph count limit=23
+  shift
+  graph="$(cargo tree --locked -p polyvoice -e normal,build --prefix none "$@")" || exit 1
+  if ! count="$(awk '
+      $2 !~ /^v[0-9]+[.][0-9]+[.][0-9]+/ {exit 1}
+      NR == 1 {if ($1 != "polyvoice") exit 1; next}
+      !seen[$1, $2]++ {n++}
+      END {if (!NR) exit 1; print n+0}
+  ' <<< "$graph")"; then
+    echo "FAIL: unexpected cargo tree output for $label"
+    printf '%s\n' "$graph"
+    exit 1
+  fi
+  if (( count > limit )) ||
+      grep -Eq '^(anyhow|ndarray|serde_json|tracing-attributes|tract-.*|ort(-sys)?|polyvoice-kernels) v' <<< "$graph"; then
+    echo "FAIL: $label core graph ($count/$limit packages)"
+    printf '%s\n' "$graph"
+    exit 1
+  fi
+  echo "OK: $label core graph ($count/$limit packages)"
+}
+
+echo "=== 0. core dependency budget ==="
+check_core_budget default
+check_core_budget minimal --no-default-features
+for features in infer clusterer infer,clusterer; do
+  check_core_budget "--features $features" --no-default-features --features "$features"
+done
+
 echo "=== 1. ort-free library graphs ==="
 bash scripts/check-ort-free.sh
 
 echo ""
 echo "=== 2. earshot stays opt-in ==="
 fail_if_pkg earshot "--no-default-features" --no-default-features
-fail_if_pkg earshot "default features" 
+fail_if_pkg earshot "default features"
 # With feature, must pull earshot (weights-in-crate pure-Rust VAD).
 require_pkg earshot "--features vad-earshot" --features vad-earshot
 # vad-earshot alone must not require ort.

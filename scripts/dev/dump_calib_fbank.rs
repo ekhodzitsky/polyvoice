@@ -28,7 +28,7 @@ fn write_npy(path: &Path, frames: &[Vec<f32>]) -> std::io::Result<()> {
     Ok(())
 }
 
-fn main() -> anyhow::Result<()> {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     let out_dir = Path::new("/tmp/calib_fbank_dev");
     std::fs::create_dir_all(out_dir)?;
     let audio_dir = Path::new("data/voxconverse-dev/audio");

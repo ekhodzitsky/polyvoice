@@ -1,6 +1,6 @@
 # Dependency reduction toward pure Rust
 
-**Updated: 2026-09-24.** Native batch diarization is the product default;
+Native batch diarization is the product default;
 ONNX Runtime is absent from the core crate. Dependency reduction continues,
 but the product is not literally zero-dependency or entirely pure Rust.
 
@@ -26,7 +26,8 @@ the [batch release contract](../../PRODUCTION-READINESS.md).
 
 | Surface | Dependency behavior |
 |---------|---------------------|
-| `default = []` | BYO embedder, Energy VAD and algorithm core. Rust dependencies remain (`ndarray`, `realfft`, `serde`, etc.); no model engine/downloads |
+| `default = []` | BYO embedder, Energy VAD and algorithms. Direct dependencies are `realfft`, `ryf`, `serde`, `thiserror` and `tracing` with `std` |
+| `infer` | Supplied sessions and CPU settings use the same dependencies as the core |
 | `clusterer`, `vbx`, `vad-earshot` | Optional Rust algorithms; local VBx assets do not require downloading |
 | `pipeline-local` | Native v2 + VBx with local assets; no `ureq`, `rustls` or `ring` in its graph. Still includes Rust crates and platform kernel dependencies |
 | `pipeline-native,vbx` | Native product plus downloader/model registry |
@@ -35,6 +36,29 @@ the [batch release contract](../../PRODUCTION-READINESS.md).
 | `backend-tract` | Opt-in Rust ONNX engine; no ORT. This does not certify every surrounding feature as pure Rust |
 | `pipeline-tract`, `cli-tract` | Experimental tract pipeline plus downloader/TLS; not a fully pure-Rust dependency graph |
 | `polyvoice-asr` | Independent Parakeet companion; still uses ONNX Runtime |
+
+### Core package count
+
+With the workspace lockfile, the macOS ARM64 core uses 22 normal
+dependencies and one additional build dependency, down from 32 combined.
+`infer` and `clusterer` keep that count at 23. VBx adds `ndarray`,
+`matrixmultiply` and `rawpointer`, bringing the total to 26.
+The same package totals were verified with `cargo tree` for Linux x86_64,
+Windows x86_64 MSVC and wasm32-unknown-unknown.
+
+`scripts/check-zero-deps.sh` enforces the 23-package limit with default
+features, empty features, `infer`, `clusterer` and their combination.
+It counts distinct name/version pairs from
+`cargo tree --locked -p polyvoice --no-default-features -e normal,build --prefix none`,
+excluding Polyvoice itself. Counts in applications can differ with the target,
+lockfile and features enabled by other consumers.
+
+`anyhow` is enabled by Tract, the CLI and MCP. `serde_json` is enabled by
+the CLI, MCP and FFI, and remains a dev-dependency for round-trip tests.
+The core result types retain their Serde implementations. Logging still
+uses `tracing` without its optional attribute macros.
+
+### Native kernels
 
 Native kernels have platform-specific implementations:
 
