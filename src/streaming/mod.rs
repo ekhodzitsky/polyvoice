@@ -164,7 +164,7 @@ where
             prefer_current_margin: LatencyPreset::Balanced.params().prefer_current_margin,
             match_threshold: config.cluster.threshold,
         };
-        Self::from_parts(vad, extractor, config, vad_config, params, None)
+        Self::with_params(vad, extractor, config, vad_config, params)
     }
 
     /// Construct a pipeline from a named [`LatencyPreset`].
@@ -177,10 +177,15 @@ where
         preset: LatencyPreset,
         vad_config: VadConfig,
     ) -> Result<Self, StreamingError> {
-        let mut config = DiarizationConfig::default();
-        preset.apply(&mut config);
-        let params = preset.params();
-        Self::from_parts(vad, extractor, config, vad_config, params, Some(preset))
+        let mut pipeline = Self::with_params(
+            vad,
+            extractor,
+            DiarizationConfig::default(),
+            vad_config,
+            preset.params(),
+        )?;
+        pipeline.preset = Some(preset);
+        Ok(pipeline)
     }
 
     /// Construct with full control over diarization config and streaming params.
@@ -204,31 +209,11 @@ where
         // Keep window geometry on the diarization config aligned with params.
         config.window.window_secs = params.window_secs;
         config.window.hop_secs = params.hop_secs;
-        config.cluster.threshold = params.match_threshold;
-        config.cluster.max_speakers = params.speaker_cache_cap;
-        Self::from_parts(vad, extractor, config, vad_config, params, None)
-    }
-
-    fn from_parts(
-        vad: V,
-        extractor: E,
-        config: DiarizationConfig,
-        vad_config: VadConfig,
-        params: StreamingParams,
-        preset: Option<LatencyPreset>,
-    ) -> Result<Self, StreamingError> {
         let frame_size = vad_config.frame_size;
         let sample_rate = config.window.sample_rate.get();
         let geometry =
             vad_config.frame_geometry(sample_rate, config.speech_filter.min_speech_secs)?;
         Self::validate_window_geometry(&config, &params)?;
-
-        let cache = ArrivalOrderSpeakerCache::new(
-            params.speaker_cache_cap,
-            params.match_threshold,
-            params.min_hits_to_stable,
-            params.prefer_current_margin,
-        );
 
         let vad_state = VadStateMachine::new(
             vad_config.threshold,
@@ -238,9 +223,9 @@ where
         Ok(Self {
             vad,
             extractor,
-            cache,
+            cache: Self::speaker_cache(&params),
             params,
-            preset,
+            preset: None,
             frame_size,
             sample_rate,
             vad_buffer: Vec::new(),
@@ -250,6 +235,15 @@ where
             total_frames: 0,
             max_audio_samples: usize::MAX,
         })
+    }
+
+    fn speaker_cache(params: &StreamingParams) -> ArrivalOrderSpeakerCache {
+        ArrivalOrderSpeakerCache::new(
+            params.speaker_cache_cap,
+            params.match_threshold,
+            params.min_hits_to_stable,
+            params.prefer_current_margin,
+        )
     }
 
     /// Reject window geometry that would otherwise panic inside
