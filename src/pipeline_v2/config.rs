@@ -39,6 +39,10 @@ pub struct PipelineConfig {
     /// `0` up to `1`; a raw [`.config()`](crate::pipeline_v2::PipelineBuilder::config)
     /// value of `0` is rejected.
     pub embedder_pool_size: usize,
+    /// Reject mismatched embedding counts, batches with no finite rows and
+    /// requests to reconstruct without window posteriors. Defaults to false
+    /// for compatibility with 1.1.0. Errors returned by stages always propagate.
+    pub strict_inference: bool,
     /// Maximum PCM length `Pipeline::run` accepts, in samples.
     ///
     /// Defaults to [`MAX_AUDIO_SAMPLES`](crate::pipeline_v2::MAX_AUDIO_SAMPLES),
@@ -133,6 +137,7 @@ impl Default for PipelineConfig {
             min_speech_secs: 0.25,
             max_gap_secs: 0.5,
             embedder_pool_size: default_pool_size(),
+            strict_inference: false,
             max_audio_samples: crate::pipeline_v2::MAX_AUDIO_SAMPLES,
             execution_provider: ExecutionProvider::auto(),
             vbx_plda_dir: None,

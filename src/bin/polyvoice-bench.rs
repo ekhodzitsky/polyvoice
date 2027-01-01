@@ -387,6 +387,7 @@ fn build_runner(args: &Args) -> Result<BenchRunner> {
     cfg.experimental.binarization = binarization;
     cfg.experimental.embedder_model = args.embedder.clone();
     cfg.experimental.reconstruct = args.reconstruct;
+    cfg.strict_inference = true;
     if let Some(mcs) = args.min_cluster_size {
         cfg.min_cluster_size = mcs;
     }
