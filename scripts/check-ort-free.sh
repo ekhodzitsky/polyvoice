@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Assert the ort-free library path never pulls `ort` into its normal dep graph.
 #
-# `default = []` is intentional: consumers can use Pipeline / StreamingPipeline /
+# `default = []` is intentional: consumers can use LegacyPipeline / StreamingPipeline /
 # EnergyVad / clustering with a BYO embedder and no ONNX Runtime native dylib.
 # This gate fails CI if a feature regression reintroduces `dep:ort` into those
 # graphs. Only **normal** deps are checked (`-e normal`) so dev-deps cannot
@@ -16,7 +16,7 @@ fail_if_ort() {
   shift
   local graph
   graph="$(cargo tree --locked -e normal --prefix none "$@")" || exit 1
-  if grep -q '^ort v' <<< "$graph"; then
+  if grep -Eq '^ort(-sys)? v' <<< "$graph"; then
     echo "FAIL: ort leaked into ${label} dependency graph:"
     printf '%s\n' "$graph"
     exit 1
@@ -28,6 +28,9 @@ fail_if_ort() {
 fail_if_ort "--no-default-features" --no-default-features
 
 # Pure-Rust feature combinations that must stay free of ort.
+fail_if_ort "--no-default-features --features infer" \
+  --no-default-features --features infer
+
 fail_if_ort "--no-default-features --features clusterer,vbx" \
   --no-default-features --features clusterer,vbx
 

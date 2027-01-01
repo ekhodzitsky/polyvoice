@@ -5,12 +5,12 @@
 //! Enabled only with `--features vad-earshot`. Core builds without this feature
 //! never reference earshot (verify with `cargo tree -e normal | rg earshot`).
 //!
-//! # Default VAD
+//! # Not the product VAD
 //!
-//! **Silero remains the production default** and the DER-parity reference.
-//! This adapter is opt-in for experimentation and embedded/no-runtime paths.
-//! A default switch is out of scope until a measured parity gate passes (see
-//! `benchmarks/results/earshot-vad-notes.md`).
+//! The CLI product segmenter is the powerset kernels, not this adapter and
+//! not Silero. Earshot stays optional (`vad-earshot`). Silero ONNX is an
+//! optional tract [`VoiceActivityDetector`]
+//! behind `backend-tract`, not the DER-parity reference.
 //!
 //! # Frame contract
 //!
@@ -18,7 +18,7 @@
 //! [`EarshotVad`] follows the crate-wide
 //! [frame contract](crate::vad::VoiceActivityDetector#frame-contract):
 //! [`VoiceActivityDetector::process`] accepts only multiples of
-//! [`FRAME_SIZE`](crate::earshot_vad::FRAME_SIZE) samples and emits exactly
+//! [`FRAME_SIZE`] samples and emits exactly
 //! one speech probability in `[0, 1]` per complete frame. Partial chunks are
 //! rejected with [`VadError::InvalidChunkSize`] — there is no hidden buffering
 //! inside `process`, so frame indices always line up with the caller's input.

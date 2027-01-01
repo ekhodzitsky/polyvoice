@@ -14,15 +14,16 @@
 //! `backend-tract`).
 //!
 //! Designed to be embedded into any Rust application that needs to answer
-//! the question **"who spoke when?"**. Freeze window and bump rules:
+//! the question **"who spoke when?"**. Stable API boundary and versioning rules:
 //! `docs/semver.md`.
 //!
 //! ## Quick start
 //!
 //! **Product path (CLI / FFI / MCP):** crate-root `Pipeline` via
 //! `pipeline-native` (`cli`) — hand-written INT8 kernels, no
-//! `libonnxruntime`. Tract is `cli-tract`. The v2 gate is `download` +
-//! stage features plus an engine (`pipeline-native` or `backend-tract`).
+//! `libonnxruntime`. Downloader-free native inference uses `pipeline-local`.
+//! Experimental tract is `cli-tract`; model access and stage features are
+//! selected by the pipeline feature, not required by BYO consumers.
 //! With the gate off there is deliberately no crate-root `Pipeline` —
 //! inference-free builds use [`pipeline::LegacyPipeline`].
 //!
@@ -31,6 +32,9 @@
 //! [`streaming::StreamingPipeline`] — see the crate README and
 //! `docs/library-mode.md`. WAVE ingest (`wav`) is always-on via `ryf`;
 //! mp3/flac/ogg/m4a need `--features audio-io`.
+//!
+//! **Supplied sessions:** enable `infer`, implement `onnx::InferenceRuntime`
+//! and pass a session pool to `FbankOnnxExtractor::from_runtimes`.
 //!
 //! ## Module organization
 //!
@@ -42,9 +46,9 @@
 //!   `docs/PIPELINE-ARCHITECTURE.md`.
 //! - **BYO ([`pipeline::LegacyPipeline`] + `StreamingPipeline`):**
 //!   inject [`Embedder`] + [`VoiceActivityDetector`]. Product CLI does not
-//!   run `--legacy` (no Silero runtime in this crate).
+//!   run `--legacy`; Silero is an optional tract adapter for BYO callers.
 //! - **Shared math:** `ahc`, `kmeans`, `spectral`, `features`, `der`, `utils`.
-//! - **Online centroids:** production streaming uses
+//! - **Online centroids:** BYO streaming uses
 //!   [`streaming::ArrivalOrderSpeakerCache`].
 
 pub mod ahc;
@@ -87,7 +91,7 @@ pub use segmentation::{
     RawSegment, SegmentationError, Segmenter, WindowOutput,
 };
 
-#[cfg(all(feature = "infer", feature = "segmentation"))]
+#[cfg(all(feature = "backend-tract", feature = "segmentation"))]
 pub use segmentation::{PowersetConfig, PowersetSegmenter};
 
 #[cfg(all(feature = "segmenter-native", feature = "segmentation"))]
@@ -101,7 +105,7 @@ pub mod embedder;
 
 pub use embedder::{DummyExtractor, Embedder, EmbedderError, apply_overlap_mask};
 
-#[cfg(all(feature = "infer", feature = "embedder"))]
+#[cfg(all(feature = "backend-tract", feature = "embedder"))]
 pub use embedder::{CamPlusPlusExtractor, ERes2NetV2Extractor, ResNet34Adapter};
 
 #[cfg(feature = "embedder-native")]
@@ -157,7 +161,7 @@ pub mod pipeline;
 
 #[cfg(all(
     any(
-        feature = "infer",
+        feature = "backend-tract",
         all(feature = "segmenter-native", feature = "embedder-native")
     ),
     feature = "local-models",
@@ -173,7 +177,7 @@ pub mod pipeline_v2;
 /// backend-free consumers use [`pipeline::LegacyPipeline`].
 #[cfg(all(
     any(
-        feature = "infer",
+        feature = "backend-tract",
         all(feature = "segmenter-native", feature = "embedder-native")
     ),
     feature = "local-models",
@@ -203,13 +207,13 @@ pub mod cli_common;
 pub mod vad;
 pub use vad::{EnergyVad, VadConfig, VadError, VoiceActivityDetector, segment_speech};
 
-#[cfg(feature = "infer")]
+#[cfg(feature = "backend-tract")]
 pub mod silero_vad;
-#[cfg(feature = "infer")]
+#[cfg(feature = "backend-tract")]
 pub use silero_vad::SileroVad;
 
 /// Optional pure-Rust earshot VAD. Opt-in via `--features vad-earshot`.
-/// Silero remains the production default; see `benchmarks/results/earshot-vad-notes.md`.
+/// Native batch diarization uses powerset segmentation; this is a BYO option.
 #[cfg(feature = "vad-earshot")]
 pub mod earshot_vad;
 #[cfg(feature = "vad-earshot")]

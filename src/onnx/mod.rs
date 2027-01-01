@@ -1,95 +1,28 @@
-//! ONNX-based speaker embedding extractor with a session pool.
-//!
-//! # Runtime boundary
-//!
-//! All `ort::` imports live in the private `ort_session` module. The optional
-//! tract backend lives in private `tract_session` (feature `backend-tract`).
-//! Neural stages outside this module must depend only on [`InferenceRuntime`] /
-//! [`RuntimeSession`] and must **not** import `ort::` or `tract_onnx` directly.
-//!
-//! Inference here is tract (`backend-tract`). The product CLI does not
-//! enable this module. Select tract with env
-//! `POLYVOICE_INFERENCE_BACKEND=tract` or [`InferenceBackend::force`].
+//! Inference contracts, CPU tuning and ONNX header validation (`infer`).
+//! Enable `backend-tract` to load and run ONNX files with Tract.
 
 use std::path::Path;
 
-#[cfg(not(feature = "backend-tract"))]
-compile_error!("feature `infer` requires `backend-tract`");
-
+#[cfg(feature = "backend-tract")]
 mod factory;
 mod runtime;
 #[cfg(feature = "backend-tract")]
 mod tract_session;
 
+#[cfg(feature = "backend-tract")]
 pub use factory::{InferenceBackend, RuntimeSession};
 pub use runtime::{InferenceError, InferenceRuntime, InferenceTensor, NamedTensor, TensorData};
 #[cfg(feature = "backend-tract")]
 pub use tract_session::TractSession;
 
+pub use crate::types::execution_provider::ExecutionProvider;
+
 /// Minimum plausible size for an ONNX file (header only).
 pub const ONNX_MIN_HEADER_BYTES: usize = 64;
 
-/// Which ONNX Runtime execution provider to request for a session.
-///
-/// Canonical home is here (the module that owns session creation) so the
-/// low-level constructors can name it without depending on `pipeline_v2`;
-/// `pipeline_v2` re-exports it, so existing imports keep compiling.
-///
-/// EP is **ort-specific config** — it is not part of [`InferenceRuntime`].
-/// Stages pass it only at session construction via [`build_session_with_ep`].
-///
-/// EP values are accepted for API compatibility with `PipelineConfig` but
-/// tract always runs on CPU. Unwired names never fail the build.
-#[derive(Clone, Copy, Debug, PartialEq)]
-#[non_exhaustive]
-pub enum ExecutionProvider {
-    /// Always available. No EP registration; ort uses its built-in CPU path.
-    Cpu,
-    /// CoreML on macOS aarch64 when the `coreml` feature is enabled; else CPU + warn.
-    CoreMl,
-    /// Reserved for Android NNAPI — **not wired yet** (CPU + warn).
-    Nnapi,
-    /// Reserved for NVIDIA CUDA — **not wired yet** (CPU + warn).
-    Cuda,
-    /// XNNPACK when the `xnnpack` feature is enabled; else CPU + warn.
-    XnnPack,
-}
-
-impl ExecutionProvider {
-    /// Best default for the current target: CoreML on Apple Silicon, XNNPACK on
-    /// aarch64 Linux, plain CPU elsewhere. Unwired / uncompiled providers fall
-    /// back to CPU with a warning at session-build time.
-    pub fn auto() -> Self {
-        Self::Cpu
-    }
-
-    /// Tract always runs on CPU. Named EPs other than `Cpu` are not available.
-    pub fn is_available(self) -> bool {
-        matches!(self, Self::Cpu)
-    }
-}
-
-/// Build an inference session for `model_path` with the requested execution
-/// provider. This is the ONE place embedding/segmentation sessions are
-/// constructed: it validates the ONNX header BEFORE the backend ever parses
-/// the file (the validate-before-build invariant), then registers the EP.
-///
-/// Returns [`RuntimeSession`] — ort by default, or tract when the
-/// `backend-tract` feature is enabled and selected via
-/// [`InferenceBackend`] / `POLYVOICE_INFERENCE_BACKEND=tract`. Callers must
-/// depend only on [`InferenceRuntime`], not on underlying `ort` / tract types.
-///
-/// `intra_threads`: `Some(n)` pins the session's intra-op thread count for ort.
-/// On the pure CPU EP this also sets inter-op threads to 1 so app-level
-/// session pools do not oversubscribe; CoreML/XNNPACK keep their own
-/// parallelism. Ignored by tract.
-///
-/// EP behavior (ort only): `Cpu` registers nothing. `CoreMl` / `XnnPack`
-/// register when their cargo features (and CoreML target) match, else warn
-/// and run on CPU. `Nnapi` / `Cuda` are not wired yet — they warn and run on
-/// CPU. EP registration failure is deliberately not an error: ort's built-in
-/// CPU fallback keeps inference correct. tract always uses pure-Rust CPU and
-/// ignores EP.
+/// Validate the model header and load a Tract session on CPU.
+/// Tract ignores the provider and thread count.
+#[cfg(feature = "backend-tract")]
 pub fn build_session_with_ep(
     model_path: &Path,
     ep: ExecutionProvider,
@@ -98,18 +31,13 @@ pub fn build_session_with_ep(
     RuntimeSession::from_path(model_path, ep, intra_threads)
 }
 
-/// Resolve the ONNX session-pool size for segmenter / embedder.
-///
-/// Order: `POLYVOICE_SESSION_POOL_SIZE` env (if positive) → `configured` → 1.
-/// Used so operators can tune CPU fan-out without a rebuild; defaults stay
-/// DER-identical (same math, different scheduling only).
+fn positive_env(name: &str) -> Option<usize> {
+    std::env::var(name).ok()?.parse().ok().filter(|&n| n > 0)
+}
+
+/// Use a positive `POLYVOICE_SESSION_POOL_SIZE` override or at least one session.
 pub fn resolve_session_pool_size(configured: usize) -> usize {
-    std::env::var("POLYVOICE_SESSION_POOL_SIZE")
-        .ok()
-        .and_then(|s| s.parse::<usize>().ok())
-        .filter(|&n| n > 0)
-        .unwrap_or(configured.max(1))
-        .max(1)
+    positive_env("POLYVOICE_SESSION_POOL_SIZE").unwrap_or(configured.max(1))
 }
 
 /// Intra-op threads per pooled session: share cores across the pool so N
@@ -117,11 +45,7 @@ pub fn resolve_session_pool_size(configured: usize) -> usize {
 ///
 /// Override with `POLYVOICE_INTRA_THREADS` (positive integer) for host tuning.
 pub fn resolve_intra_threads(pool_size: usize) -> usize {
-    if let Some(n) = std::env::var("POLYVOICE_INTRA_THREADS")
-        .ok()
-        .and_then(|s| s.parse::<usize>().ok())
-        .filter(|&n| n > 0)
-    {
+    if let Some(n) = positive_env("POLYVOICE_INTRA_THREADS") {
         return n;
     }
     let pool = pool_size.max(1);
@@ -130,13 +54,8 @@ pub fn resolve_intra_threads(pool_size: usize) -> usize {
         .unwrap_or(1)
 }
 
-/// Read ONNX `metadata_props` (custom metadata key/value pairs) from `path`.
-///
-/// Tract-only builds validate the header and return an empty map — adapters
-/// then take geometry from the manifest / defaults
-/// (`models::metadata::load_model_config`).
-///
-/// Returns an empty map when the model has no custom props (not an error).
+/// Validate the header and return an empty map. Model geometry comes from
+/// the manifest or caller defaults.
 pub fn read_model_metadata_props(
     path: &Path,
 ) -> Result<std::collections::HashMap<String, String>, OnnxError> {
@@ -146,10 +65,7 @@ pub fn read_model_metadata_props(
 
 /// Errors from ONNX session construction and model metadata reads.
 ///
-/// Replaces `anyhow::Error` in this module's public constructors so callers
-/// can classify load failures without substring matching. Backend error types
-/// (tract errors) are not always `Send + Sync`, so their details are carried as
-/// strings.
+/// Backend-specific failures carry their details as strings.
 #[derive(Clone, thiserror::Error, Debug)]
 pub enum OnnxError {
     /// Structural header validation failed before the backend parsed the file.
@@ -312,54 +228,13 @@ mod tests {
 
     #[test]
     #[cfg_attr(miri, ignore)]
-    fn build_session_with_ep_rejects_garbage_before_ort() {
-        // Validation must run first: garbage never reaches the ort parser.
+    #[cfg(feature = "backend-tract")]
+    fn build_session_with_ep_rejects_garbage_before_tract() {
         let mut tmp = tempfile::NamedTempFile::new().unwrap();
         tmp.write_all(&[0xAB; 64]).unwrap();
         let err = build_session_with_ep(tmp.path(), ExecutionProvider::Cpu, None)
             .expect_err("garbage must fail header validation");
         assert!(err.to_string().contains("ONNX header validation failed"));
-    }
-
-    #[test]
-    #[cfg(any())]
-    #[cfg_attr(miri, ignore)]
-    fn build_session_with_ep_cpu_and_unwired_ep_build_ok() {
-        let path = std::path::Path::new("models/silero_vad.onnx");
-        if !path.exists() {
-            // Skip if the model is missing (e.g. CI without models).
-            return;
-        }
-        // Pin ort: silero does not load on tract today, and env/force must not
-        // flip this smoke test off the default backend.
-        InferenceBackend::force(Some(InferenceBackend::Ort));
-        let built = build_session_with_ep(path, ExecutionProvider::Cpu, None);
-        assert!(
-            built.is_ok(),
-            "ort session build failed: {:?}",
-            built.err().map(|e| e.to_string())
-        );
-        assert!(build_session_with_ep(path, ExecutionProvider::Cpu, Some(1)).is_ok());
-        // Unwired providers warn and fall back to CPU — never panic or error.
-        assert!(build_session_with_ep(path, ExecutionProvider::Cuda, None).is_ok());
-        assert!(build_session_with_ep(path, ExecutionProvider::Nnapi, None).is_ok());
-        assert!(build_session_with_ep(path, ExecutionProvider::auto(), None).is_ok());
-        InferenceBackend::force(None);
-    }
-
-    #[test]
-    #[cfg(any())]
-    #[cfg_attr(miri, ignore)]
-    fn build_session_with_ep_optional_providers_build_ok() {
-        let path = std::path::Path::new("models/silero_vad.onnx");
-        if !path.exists() {
-            return;
-        }
-        InferenceBackend::force(Some(InferenceBackend::Ort));
-        // Register when compiled in on a supported target, else warn + CPU.
-        assert!(build_session_with_ep(path, ExecutionProvider::CoreMl, None).is_ok());
-        assert!(build_session_with_ep(path, ExecutionProvider::XnnPack, None).is_ok());
-        InferenceBackend::force(None);
     }
 
     #[test]
@@ -376,18 +251,9 @@ mod tests {
     }
 
     #[test]
-    fn execution_provider_auto_matches_platform() {
+    fn execution_provider_auto_is_cpu() {
         let auto = ExecutionProvider::auto();
-        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-        assert_eq!(auto, ExecutionProvider::CoreMl);
-        #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
-        assert_eq!(auto, ExecutionProvider::XnnPack);
-        #[cfg(not(any(
-            all(target_os = "macos", target_arch = "aarch64"),
-            all(target_os = "linux", target_arch = "aarch64"),
-        )))]
         assert_eq!(auto, ExecutionProvider::Cpu);
-        // Copy / Clone / Debug derives.
         let copied = auto;
         assert_eq!(copied, auto);
         assert!(!format!("{auto:?}").is_empty());
@@ -398,7 +264,6 @@ mod tests {
         assert!(ExecutionProvider::Cpu.is_available());
         assert!(!ExecutionProvider::Nnapi.is_available());
         assert!(!ExecutionProvider::Cuda.is_available());
-        // CoreMl / XnnPack were ort-only EPs; the core crate has no ort.
         assert!(!ExecutionProvider::CoreMl.is_available());
         assert!(!ExecutionProvider::XnnPack.is_available());
     }

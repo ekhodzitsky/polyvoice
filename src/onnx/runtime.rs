@@ -1,9 +1,4 @@
 //! Runtime-agnostic inference surface.
-//!
-//! Neural stages (Silero VAD, powerset segmenter, embedders) must depend only
-//! on this module — never on a concrete ONNX Runtime binding. The default
-//! implementation is ort via [`crate::onnx::RuntimeSession`]; a pure-Rust
-//! tract backend implements the same trait behind the `backend-tract` feature.
 
 use std::fmt;
 

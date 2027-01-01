@@ -296,18 +296,18 @@ fn use_native_kernels() -> bool {
 
 fn load_profile_stages(
     registry: &ModelRegistry,
-    #[cfg_attr(not(feature = "infer"), allow(unused_variables))] config: &PipelineConfig,
+    #[cfg_attr(not(feature = "backend-tract"), allow(unused_variables))] config: &PipelineConfig,
 ) -> Result<StagePair, ConfigError> {
     if use_native_kernels() {
         build_native_stages(registry, config)
     } else {
-        #[cfg(feature = "infer")]
+        #[cfg(feature = "backend-tract")]
         {
             build_onnx_stages(registry, config)
         }
-        #[cfg(not(feature = "infer"))]
+        #[cfg(not(feature = "backend-tract"))]
         {
-            unreachable!("pipeline_v2 without infer always uses native kernels")
+            unreachable!("pipeline_v2 without backend-tract always uses native kernels")
         }
     }
 }
@@ -415,7 +415,7 @@ fn build_native_stages(
     unreachable!("native stage loader compiled out")
 }
 
-#[cfg(feature = "infer")]
+#[cfg(feature = "backend-tract")]
 fn build_onnx_stages(
     registry: &ModelRegistry,
     config: &PipelineConfig,

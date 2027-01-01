@@ -155,10 +155,26 @@ let extractor = DummyExtractor::new(256);
 assert_eq!(polyvoice::Embedder::dim(&extractor), 256);
 ```
 
-#### `FbankOnnxExtractor` (feature `backend-tract`)
-WeSpeaker-style fbank → ONNX-file embedder on tract (`Embedder`; e.g. ResNet34
-256-d). Prefer architecture adapters (`ResNet34Adapter`, `CamPlusPlusExtractor`)
-when the model family is fixed. Product CLI uses `ResNet34Native` instead.
+#### Speaker features and output normalization (no features required)
+
+`FbankExtractor::prepare_embedding_into(samples, &mut input, &mut workspace)`
+writes the padded, mean-normalized input to a `Vec<f32>` and returns its
+`[1, frames, n_mels]` shape. Create `features::FbankWorkspace::default()` once
+per worker. Use `embedder::normalize_embedding(&mut values, expected_dim)`
+on the output slice. See [library mode](library-mode.md#prepare-speaker-features-without-a-runtime).
+
+#### `FbankOnnxExtractor` (feature `infer`)
+
+`FbankOnnxExtractor::from_runtimes(sessions, embedding_dim)` takes a nonempty
+`Vec<R>` where `R: polyvoice::onnx::InferenceRuntime + 'static`. Each session
+receives one positional f32 tensor of shape `[1, frames, 80]` after CMVN.
+The extractor reads the first output as f32, checks its element count and
+applies L2 normalization. An empty pool or zero dimension returns
+`fbank_onnx::SessionPoolError::{EmptyPool, ZeroDimension}`, respectively.
+A different output length returns `EmbedderError::DimMismatch` from `embed`.
+
+Enable `backend-tract` for `FbankOnnxExtractor::new(path, dim, pool_size, ep)`
+and add `embedder` for model-specific adapters.
 
 ### Voice Activity Detection
 
@@ -170,7 +186,7 @@ let mut vad = EnergyVad::new(-40.0, 16000, 512);
 let segments = segment_speech(&mut vad, &samples, &config, &vad_config)?;
 ```
 
-#### `SileroVad` (feature `infer`)
+#### `SileroVad` (feature `backend-tract`)
 ONNX-file Silero VAD for BYO/`LegacyPipeline` callers. Product CLI does not
 enable `--legacy` (no Silero runtime). Production v2 path segments with
 powerset (no separate Silero stage).

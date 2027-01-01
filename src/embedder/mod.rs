@@ -4,13 +4,8 @@
 //! `Embedder` is the supported bring-your-own embedder contract for offline
 //! [`crate::pipeline::LegacyPipeline`] and online
 //! [`crate::streaming::StreamingPipeline`]. The pure-Rust trait and overlap
-//! mask are always available (no `onnx` required). ONNX-backed adapters still
-//! need `features = ["infer", "embedder"]`. The generic `EmbedderPool` is a
-//! test-only helper, not public API.
-//!
-//! Shared fbank+ONNX engine: `crate::fbank_onnx::FbankOnnxExtractor` (feature
-//! `onnx`; implements [`Embedder`] directly). The architecture adapters share
-//! one generic wrapper with per-model named constructors.
+//! mask are always available. `infer` adds `FbankOnnxExtractor` for supplied
+//! sessions. The model-specific file adapters require `backend-tract` and `embedder`.
 
 /// Speaker embedding extractor — turns a slice of 16 kHz mono audio into a
 /// fixed-dimension embedding vector. Implementations are expected to L2-normalize
@@ -19,7 +14,7 @@
 /// This is the **supported library injection API** for
 /// [`crate::pipeline::LegacyPipeline`] and
 /// [`crate::streaming::StreamingPipeline`]. Implement it on an external
-/// encoder (Candle, tract, custom) without enabling `onnx`:
+/// encoder (Candle, tract, custom) without enabling `infer`:
 ///
 /// ```rust
 /// use polyvoice::{Embedder, EmbedderError};
@@ -305,7 +300,7 @@ impl<E: Embedder> EmbedderPool<E> {
 ///
 /// Only referenced by the shared ONNX adapter backing the per-model wrappers
 /// (`ResNet34`, CAM++, ERes2NetV2).
-#[cfg(all(feature = "infer", feature = "embedder"))]
+#[cfg(all(feature = "backend-tract", feature = "embedder"))]
 fn parallel_embed_batch<E: Embedder>(
     embedder: &E,
     audios: &[&[f32]],
@@ -348,7 +343,7 @@ fn parallel_embed_batch<E: Embedder>(
     })
 }
 
-#[cfg(all(feature = "infer", feature = "embedder"))]
+#[cfg(all(feature = "backend-tract", feature = "embedder"))]
 mod onnx_adapters {
     use super::*;
     use crate::fbank_onnx::FbankOnnxExtractor;
@@ -504,8 +499,11 @@ mod onnx_adapters {
     }
 }
 
-#[cfg(all(feature = "infer", feature = "embedder"))]
+#[cfg(all(feature = "backend-tract", feature = "embedder"))]
 pub use onnx_adapters::{CamPlusPlusExtractor, ERes2NetV2Extractor, ResNet34Adapter};
+
+pub(crate) mod fbank;
+pub use fbank::normalize_embedding;
 
 #[cfg(feature = "embedder-native")]
 mod native;
@@ -537,6 +535,6 @@ mod error_display_tests;
 mod dummy_extractor_tests;
 
 #[allow(clippy::unwrap_used)]
-#[cfg(all(test, feature = "infer", feature = "embedder"))]
+#[cfg(all(test, feature = "backend-tract", feature = "embedder"))]
 #[path = "onnx_adapter_tests.rs"]
 mod onnx_adapter_tests;

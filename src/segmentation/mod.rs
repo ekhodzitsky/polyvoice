@@ -6,14 +6,14 @@ mod aggregator;
 mod binarize;
 mod decoder;
 
-#[cfg(all(feature = "infer", feature = "segmentation"))]
+#[cfg(feature = "backend-tract")]
 mod powerset;
 
 pub use aggregator::{AggregationConfig, Aggregator, WindowOutput};
 pub use binarize::{BinarizationConfig, binarize_frames};
 pub use decoder::{FrameLabel, MAX_LOCAL_SPEAKERS, PowersetClass, PowersetDecoder};
 
-#[cfg(all(feature = "infer", feature = "segmentation"))]
+#[cfg(feature = "backend-tract")]
 pub use powerset::{PowersetConfig, PowersetSegmenter};
 
 #[cfg(all(feature = "segmenter-native", feature = "segmentation"))]

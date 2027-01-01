@@ -8,9 +8,9 @@ not want the ONNX Runtime (`ort`) native dylib.
 ```toml
 # Cargo.toml
 [dependencies]
-polyvoice = { version = "0.19", default-features = false }
+polyvoice = { version = "1", default-features = false }
 # optional pure-Rust extras:
-# polyvoice = { version = "0.19", default-features = false, features = ["clusterer", "vbx"] }
+# polyvoice = { version = "1", default-features = false, features = ["clusterer", "vbx"] }
 ```
 
 CI enforces that `ort` never appears in the normal dependency graph for
@@ -54,14 +54,76 @@ ONNX-file adapters that additionally need `backend-tract` (listed under
 | `vad-earshot` | `EarshotVad` | Optional pure-Rust VAD (`earshot` crate) |
 | `audio-io` | multi-format decode + resample via `wav::load_audio` | `symphonia` + `rubato` for mp3/flac/ogg/m4a/…; WAV still `ryf`; no `ort` |
 
-### Requires `backend-tract` / `infer` (ONNX files, no `libonnxruntime`)
+### Prepare speaker features without a runtime
+
+With default features empty, share one `FbankExtractor` and keep a workspace
+and output vector per concurrent caller. The output is contiguous row-major
+f32 data. Its shape is `[1, frames, n_mels]`. Reuse the buffers after the
+engine has finished reading them.
+
+```rust
+use polyvoice::{FbankConfig, FbankExtractor};
+use polyvoice::features::FbankWorkspace;
+use polyvoice::embedder::normalize_embedding;
+
+let fb = FbankExtractor::try_new(FbankConfig::default())?;
+let mut work = FbankWorkspace::default();
+let mut input = Vec::new();
+for pcm in clips {
+    let shape = fb.prepare_embedding_into(pcm, &mut input, &mut work)?;
+    let mut embedding = engine.run(shape, &input)?;
+    normalize_embedding(&mut embedding, 256)?;
+    // Use the normalized embedding here.
+}
+```
+
+Here `engine.run` is supplied by the application. Short audio, including
+empty input, is padded with zeros to one window. The existing `extract`
+method still returns zero rows for short audio and leaves CMVN to its caller.
+Padding guarantees an input frame. An engine can still require more frames.
+In particular the native BNNS ResNet graph on macOS can reject one frame.
+A dimension mismatch leaves the output untouched. A non-finite L2 norm
+clears the embedding to zeros. Finite norms at or below `1e-8` leave it unchanged.
+
+### Supply inference sessions with `infer`
+
+The `polyvoice::onnx` module exposes `InferenceRuntime`, `InferenceTensor`,
+`TensorData`, `NamedTensor` and `InferenceError` without a backend dependency.
+Use `resolve_session_pool_size` and `resolve_intra_threads` before creating
+your sessions if you want Polyvoice's CPU defaults. Pass the configured
+sessions to `FbankOnnxExtractor::from_runtimes(sessions, embedding_dim)`.
+The pool uses exactly the supplied sessions and preserves the concrete
+`Arc<polyvoice::FbankOnnxExtractor>` type.
+
+```rust
+use polyvoice::{FbankOnnxExtractor, fbank_onnx::SessionPoolError, onnx::InferenceRuntime};
+use std::sync::Arc;
+
+type SpeakerEncoder = Arc<FbankOnnxExtractor>;
+
+fn encoder<R: InferenceRuntime + 'static>(sessions: Vec<R>) -> Result<SpeakerEncoder, SessionPoolError> {
+    FbankOnnxExtractor::from_runtimes(sessions, 256).map(Arc::new)
+}
+```
+
+The extractor owns each session and returns it to the pool even on an inference
+or output error. Sessions need `Send` only. Concurrent calls wait when every
+session is in use.
+
+If you call `FbankOnnxExtractor::new`, enable `backend-tract` directly.
+Cargo can unify that feature through another normal dependency on the same
+Polyvoice package. Removing that dependency can make `new` unavailable
+(E0599). To drop Tract, switch the construction site to `from_runtimes`
+and keep the `SpeakerEncoder` alias.
+
+### Requires `backend-tract` (ONNX files, no `libonnxruntime`)
 
 | Surface | Notes |
 |---------|-------|
 | `SileroVad` | ONNX-file Silero VAD (not on the product CLI) |
-| `FbankOnnxExtractor` | fbank embedder on tract (`Embedder`) |
+| `FbankOnnxExtractor::new` | Load an ONNX file with Tract (`Embedder`) |
 | `CamPlusPlusExtractor`, `ResNet34Adapter`, `ERes2NetV2Extractor` | Need `backend-tract` + `embedder` |
-| `PowersetSegmenter` | Need `infer` + `segmentation` |
+| `PowersetSegmenter` | Need `backend-tract` + `segmentation` |
 
 ### Download / front doors (no `ort` in this crate)
 

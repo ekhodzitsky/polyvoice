@@ -289,9 +289,7 @@ fn mean_confidence(sum: f32, count: u32) -> Option<f32> {
 pub(crate) struct ObjectPool<T> {
     items: std::sync::Mutex<Vec<T>>,
     /// Fixed construction size; not affected by checkouts.
-    /// Live via [`Self::capacity`] (embedder / unit tests); allowed when the
-    /// lib is built without those callers (e.g. `onnx,download` DER bins).
-    #[cfg_attr(not(any(test, feature = "embedder")), allow(dead_code))]
+    #[cfg(any(test, all(feature = "backend-tract", feature = "embedder")))]
     capacity: usize,
 }
 
@@ -305,15 +303,15 @@ pub(crate) struct PooledGuard<'a, T> {
 #[cfg(any(test, feature = "infer"))]
 impl<T> ObjectPool<T> {
     pub(crate) fn new(items: Vec<T>) -> Self {
-        let capacity = items.len();
         Self {
+            #[cfg(any(test, all(feature = "backend-tract", feature = "embedder")))]
+            capacity: items.len(),
             items: std::sync::Mutex::new(items),
-            capacity,
         }
     }
 
     /// Number of items the pool was constructed with (max useful concurrency).
-    #[cfg_attr(not(any(test, feature = "embedder")), allow(dead_code))]
+    #[cfg(any(test, all(feature = "backend-tract", feature = "embedder")))]
     pub(crate) fn capacity(&self) -> usize {
         self.capacity
     }

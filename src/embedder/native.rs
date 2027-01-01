@@ -1,8 +1,8 @@
 //! WeSpeaker ResNet34 via `polyvoice-kernels` (no ONNX runtime).
 
+use super::fbank::finish_embedding;
 use super::{Embedder, EmbedderError};
-use crate::features::{FbankExtractor, apply_cmvn_inplace};
-use crate::utils::l2_normalize;
+use crate::features::{FbankExtractor, FbankWorkspace};
 use polyvoice_kernels::{EMBED_DIM, ResNet34};
 use std::path::{Path, PathBuf};
 
@@ -12,6 +12,23 @@ pub struct ResNet34Native {
     net: ResNet34,
     fbank: FbankExtractor,
     path: PathBuf,
+}
+
+const PACK: usize = 8;
+
+enum Job {
+    One(usize),
+    Many(Vec<usize>),
+}
+
+type Row = (usize, Result<Vec<f32>, EmbedderError>);
+
+// Hold at most one pack per worker. Each clip uses one contiguous buffer.
+#[derive(Default)]
+struct Worker {
+    work: FbankWorkspace,
+    features: [Vec<f32>; PACK],
+    rows: Vec<Row>,
 }
 
 impl ResNet34Native {
@@ -33,85 +50,111 @@ impl ResNet34Native {
         &self.path
     }
 
-    fn n_frames_of(&self, samples: &[f32]) -> usize {
-        let win = self.fbank.config.win_length;
-        let hop = self.fbank.config.hop_length;
-        let n = samples.len().max(win);
-        1 + (n - win) / hop
-    }
-
-    fn fbank_one(&self, samples: &[f32]) -> Result<(Vec<f32>, usize), EmbedderError> {
-        let min_samples = self.fbank.config.win_length;
-        let padded: Vec<f32>;
-        let samples = if samples.len() < min_samples {
-            padded = {
-                let mut v = vec![0.0_f32; min_samples];
-                v[..samples.len()].copy_from_slice(samples);
-                v
-            };
-            &padded
-        } else {
-            samples
-        };
-        let frames = self
-            .fbank
-            .extract(samples)
+    fn prepare(
+        &self,
+        samples: &[f32],
+        flat: &mut Vec<f32>,
+        work: &mut FbankWorkspace,
+    ) -> Result<usize, EmbedderError> {
+        self.fbank
+            .prepare_embedding_into(samples, flat, work)
+            .map(|[_, frames, _]| frames)
             .map_err(|e| EmbedderError::InferenceFailed {
                 detail: e.to_string(),
-            })?;
-        if frames.is_empty() {
-            let sr = self.fbank.config.sample_rate as f32;
-            return Err(EmbedderError::AudioTooShort {
-                actual_secs: samples.len() as f32 / sr,
-                min_secs: min_samples as f32 / sr,
-            });
-        }
-        let mut frames = frames;
-        apply_cmvn_inplace(&mut frames);
-        let n_frames = frames.len();
-        let flat: Vec<f32> = frames.into_iter().flatten().collect();
-        Ok((flat, n_frames))
+            })
     }
 
-    fn embed_prepared(&self, flat: &[f32], n_frames: usize) -> Result<Vec<f32>, EmbedderError> {
-        let mut embedding =
+    fn embed_one(
+        &self,
+        samples: &[f32],
+        flat: &mut Vec<f32>,
+        work: &mut FbankWorkspace,
+    ) -> Result<Vec<f32>, EmbedderError> {
+        let n_frames = self.prepare(samples, flat, work)?;
+        let embedding =
             self.net
                 .embed_fbank(flat, n_frames)
                 .map_err(|e| EmbedderError::InferenceFailed {
                     detail: e.to_string(),
                 })?;
-        if embedding.len() != EMBED_DIM {
-            return Err(EmbedderError::DimMismatch {
-                expected: EMBED_DIM,
-                actual: embedding.len(),
-            });
-        }
-        l2_normalize(&mut embedding);
-        Ok(embedding)
-    }
-}
-
-impl Embedder for ResNet34Native {
-    fn dim(&self) -> usize {
-        EMBED_DIM
+        finish_embedding(embedding, EMBED_DIM)
     }
 
-    fn embed_batch(&self, audios: &[&[f32]]) -> Result<Vec<Vec<f32>>, EmbedderError> {
-        if audios.len() <= 1 {
-            return audios.iter().map(|a| self.embed(a)).collect();
+    /// One packed forward failed: every clip that entered it gets this error.
+    fn push_batch_inference_failure(local: &mut Vec<Row>, slots: &[usize], detail: &str) {
+        for &idx in slots {
+            local.push((
+                idx,
+                Err(EmbedderError::InferenceFailed {
+                    detail: detail.to_string(),
+                }),
+            ));
         }
-        let n = audios.len();
+    }
+
+    fn embed_pack(&self, audios: &[&[f32]], mut slots: Vec<usize>, worker: &mut Worker) {
+        let mut frames = [0; PACK];
+        let mut count = 0;
+        slots.retain(|&slot| {
+            match self.prepare(audios[slot], &mut worker.features[count], &mut worker.work) {
+                Ok(n) => {
+                    frames[count] = n;
+                    count += 1;
+                    true
+                }
+                Err(e) => {
+                    worker.rows.push((slot, Err(e)));
+                    false
+                }
+            }
+        });
+        if count == 0 {
+            return;
+        }
+        let flat = worker.features.each_ref().map(Vec::as_slice);
+        match self.net.embed_fbank_batch(&flat[..count], &frames[..count]) {
+            Ok(embeddings) => {
+                for (slot, embedding) in slots.into_iter().zip(embeddings) {
+                    worker
+                        .rows
+                        .push((slot, finish_embedding(embedding, EMBED_DIM)));
+                }
+            }
+            Err(e) => Self::push_batch_inference_failure(&mut worker.rows, &slots, &e.to_string()),
+        }
+    }
+
+    fn run_worker(&self, jobs: &std::sync::Mutex<Vec<Job>>, audios: &[&[f32]]) -> Vec<Row> {
+        let mut worker = Worker::default();
+        loop {
+            let job = match jobs.lock() {
+                Ok(mut jobs) => jobs.pop(),
+                Err(_) => break,
+            };
+            match job {
+                Some(Job::One(i)) => {
+                    let result =
+                        self.embed_one(audios[i], &mut worker.features[0], &mut worker.work);
+                    worker.rows.push((i, result));
+                }
+                Some(Job::Many(slots)) => self.embed_pack(audios, slots, &mut worker),
+                None => break,
+            }
+        }
+        worker.rows
+    }
+
+    fn jobs(&self, audios: &[&[f32]]) -> Vec<Job> {
         // Group by frame count from the PCM length so Job::Many still
         // batches same-T clips. Extract fbank inside the worker so a
         // long file does not hold every CMVN map at once.
         let mut groups: std::collections::HashMap<usize, Vec<usize>> =
             std::collections::HashMap::new();
         for (i, a) in audios.iter().enumerate() {
-            groups.entry(self.n_frames_of(a)).or_default().push(i);
-        }
-        enum Job {
-            One(usize),
-            Many(Vec<usize>),
+            groups
+                .entry(self.fbank.frame_count(a.len()))
+                .or_default()
+                .push(i);
         }
         let mut jobs: Vec<Job> = Vec::new();
         for (t, slots) in groups {
@@ -120,12 +163,16 @@ impl Embedder for ResNet34Native {
             } else {
                 // Long clips: n=8 NCHW maps thrash L2. Short clips keep
                 // chunks(8) so one ResNet forward reuses W.
-                let pack = if t >= 800 { 4 } else { 8 };
+                let pack = if t >= 800 { 4 } else { PACK };
                 for chunk in slots.chunks(pack) {
                     jobs.push(Job::Many(chunk.to_vec()));
                 }
             }
         }
+        jobs
+    }
+
+    fn worker_count(jobs: &[Job]) -> usize {
         // Unique-T clips cannot pack into Job::Many, so when most jobs are
         // Job::One the packed-batch default leaves a core idle; those
         // batches get one more serial worker. 3 still beats 2/4/8 for
@@ -153,191 +200,75 @@ impl Embedder for ResNet34Native {
                 .max(1)
             })
             .max(1);
-        let threads = cores.min(jobs.len()).min(cap);
-        #[cfg(not(target_vendor = "apple"))]
-        polyvoice_kernels::set_intra_threads(3);
+        cores.min(jobs.len()).min(cap)
+    }
+
+    fn run_jobs(&self, audios: &[&[f32]], jobs: Vec<Job>) -> Result<Vec<Vec<f32>>, EmbedderError> {
+        let threads = Self::worker_count(&jobs);
         let jobs = std::sync::Mutex::new(jobs);
-        let result = std::thread::scope(|scope| {
+        std::thread::scope(|scope| {
             let handles: Vec<_> = (0..threads)
-                .map(|_| {
-                    scope.spawn(|| {
-                        let mut local: Vec<(usize, Result<Vec<f32>, EmbedderError>)> = Vec::new();
-                        loop {
-                            let job = match jobs.lock() {
-                                Ok(mut g) => g.pop(),
-                                Err(_) => break,
-                            };
-                            let Some(job) = job else { break };
-                            match job {
-                                Job::One(s) => {
-                                    local.push((s, self.embed(audios[s])));
-                                }
-                                Job::Many(slots) => {
-                                    let mut owned: Vec<Vec<f32>> = Vec::with_capacity(slots.len());
-                                    let mut ts: Vec<usize> = Vec::with_capacity(slots.len());
-                                    let mut ok_slots: Vec<usize> = Vec::with_capacity(slots.len());
-                                    for s in slots {
-                                        match self.fbank_one(audios[s]) {
-                                            Ok((flat, t)) => {
-                                                owned.push(flat);
-                                                ts.push(t);
-                                                ok_slots.push(s);
-                                            }
-                                            Err(e) => local.push((s, Err(e))),
-                                        }
-                                    }
-                                    if owned.is_empty() {
-                                        continue;
-                                    }
-                                    let flats: Vec<&[f32]> =
-                                        owned.iter().map(|v| v.as_slice()).collect();
-                                    match self.net.embed_fbank_batch(&flats, &ts) {
-                                        Ok(embs) => {
-                                            for (s, mut emb) in ok_slots.into_iter().zip(embs) {
-                                                if emb.len() != EMBED_DIM {
-                                                    local.push((
-                                                        s,
-                                                        Err(EmbedderError::DimMismatch {
-                                                            expected: EMBED_DIM,
-                                                            actual: emb.len(),
-                                                        }),
-                                                    ));
-                                                } else {
-                                                    l2_normalize(&mut emb);
-                                                    local.push((s, Ok(emb)));
-                                                }
-                                            }
-                                        }
-                                        Err(e) => {
-                                            let idx = ok_slots[0];
-                                            local.push((
-                                                idx,
-                                                Err(EmbedderError::InferenceFailed {
-                                                    detail: e.to_string(),
-                                                }),
-                                            ));
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        local
-                    })
-                })
+                .map(|_| scope.spawn(|| self.run_worker(&jobs, audios)))
                 .collect();
-            let mut out: Vec<Option<Result<Vec<f32>, EmbedderError>>> =
-                (0..n).map(|_| None).collect();
+            let mut out = vec![None; audios.len()];
             for handle in handles {
-                match handle.join() {
-                    Ok(rows) => {
-                        for (i, r) in rows {
-                            out[i] = Some(r);
-                        }
-                    }
-                    Err(_) => {
-                        return Err(EmbedderError::InferenceFailed {
-                            detail: "native embed worker panicked".into(),
-                        });
-                    }
+                let rows = handle.join().map_err(|_| EmbedderError::InferenceFailed {
+                    detail: "native embed worker panicked".into(),
+                })?;
+                for (i, result) in rows {
+                    out[i] = Some(result);
                 }
             }
-            let result = out
-                .into_iter()
-                .map(|o| {
-                    o.ok_or_else(|| EmbedderError::InferenceFailed {
-                        detail: "native embed dropped a clip".into(),
+            out.into_iter()
+                .map(|entry| {
+                    entry.unwrap_or_else(|| {
+                        Err(EmbedderError::InferenceFailed {
+                            detail: "native embed dropped a clip".into(),
+                        })
                     })
-                    .and_then(|r| r)
                 })
-                .collect();
-            #[cfg(target_vendor = "apple")]
-            if std::env::var_os("POLYVOICE_BNNS_PROF").is_some() {
-                let (c, h, ns) = polyvoice_kernels::bnns_prof();
-                eprintln!(
-                    "bnns prof creates={c} hits={h} create_ms={:.1}",
-                    ns as f64 / 1e6
-                );
-            }
-            result
-        });
+                .collect()
+        })
+    }
+}
+
+impl Embedder for ResNet34Native {
+    fn dim(&self) -> usize {
+        EMBED_DIM
+    }
+
+    fn embed_batch(&self, audios: &[&[f32]]) -> Result<Vec<Vec<f32>>, EmbedderError> {
+        if audios.len() <= 1 {
+            return audios.iter().map(|a| self.embed(a)).collect();
+        }
+        let jobs = self.jobs(audios);
+        // Single-file runs set intra-op width to 3 for this scope and restore
+        // 1. Multi-file runs leave the process-wide count alone; the caller
+        // owns it for the whole run, so one file finishing cannot shrink it.
         #[cfg(not(target_vendor = "apple"))]
-        polyvoice_kernels::set_intra_threads(1);
+        let own_intra = polyvoice_kernels::file_parallelism() == 1;
+        #[cfg(not(target_vendor = "apple"))]
+        if own_intra {
+            polyvoice_kernels::set_intra_threads(3);
+        }
+        let result = self.run_jobs(audios, jobs);
+        #[cfg(target_vendor = "apple")]
+        if std::env::var_os("POLYVOICE_BNNS_PROF").is_some() {
+            let (c, h, ns) = polyvoice_kernels::bnns_prof();
+            eprintln!(
+                "bnns prof creates={c} hits={h} create_ms={:.1}",
+                ns as f64 / 1e6
+            );
+        }
+        #[cfg(not(target_vendor = "apple"))]
+        if own_intra {
+            polyvoice_kernels::set_intra_threads(1);
+        }
         result
     }
 
     fn embed(&self, samples: &[f32]) -> Result<Vec<f32>, EmbedderError> {
-        let (flat, n_frames) = self.fbank_one(samples)?;
-        self.embed_prepared(&flat, n_frames)
-    }
-}
-
-#[cfg(all(test, any()))]
-#[allow(clippy::unwrap_used)]
-mod tests {
-    use super::*;
-    use crate::embedder::ResNet34Adapter;
-    use crate::onnx::{ExecutionProvider, InferenceBackend};
-    use std::path::Path;
-
-    fn cosine(a: &[f32], b: &[f32]) -> f64 {
-        let mut dot = 0.0f64;
-        let mut na = 0.0f64;
-        let mut nb = 0.0f64;
-        for (&x, &y) in a.iter().zip(b.iter()) {
-            dot += f64::from(x) * f64::from(y);
-            na += f64::from(x) * f64::from(x);
-            nb += f64::from(y) * f64::from(y);
-        }
-        dot / (na.sqrt() * nb.sqrt()).max(1e-12)
-    }
-
-    /// Amplitude-modulated harmonic stack — closer to speech than a pure sine.
-    /// A lone sine lands in a degenerate corner of embedding space where
-    /// INT8-vs-float accumulation ordering swamps the signal (cosine ~0.95 on
-    /// the production Linux INT8 path, worse on the FP32 fallbacks), while the
-    /// DER gates prove end-task parity on real audio.
-    fn harmonic_pcm(secs: f32) -> Vec<f32> {
-        let n = (secs * 16_000.0) as usize;
-        (0..n)
-            .map(|i| {
-                let t = i as f32 / 16_000.0;
-                let pi = std::f32::consts::PI;
-                let env = 0.5 + 0.5 * (2.0 * pi * 3.0 * t).sin();
-                env * (0.30 * (2.0 * pi * 160.0 * t).sin()
-                    + 0.18 * (2.0 * pi * 320.0 * t).sin()
-                    + 0.12 * (2.0 * pi * 480.0 * t).sin()
-                    + 0.07 * (2.0 * pi * 900.0 * t).sin())
-            })
-            .collect()
-    }
-
-    #[test]
-    #[cfg_attr(miri, ignore)]
-    fn native_matches_onnx_resnet34() {
-        let path = Path::new("models/int8/resnet34_int8.onnx");
-        if !path.is_file() {
-            eprintln!("skip: resnet34_int8.onnx missing");
-            return;
-        }
-        InferenceBackend::force(Some(InferenceBackend::Ort));
-        let onnx = ResNet34Adapter::new(path, 1, ExecutionProvider::Cpu).unwrap();
-        InferenceBackend::force(None);
-        let native = ResNet34Native::from_onnx_path(path).unwrap();
-        let pcm = harmonic_pcm(1.0);
-        let a = onnx.embed(&pcm).unwrap();
-        let b = native.embed(&pcm).unwrap();
-        let c = cosine(&a, &b);
-        eprintln!("native↔ort ResNet34 cosine={c:.6}");
-        // Tripwire floor, not an exact-parity claim. The Linux aarch64 INT8
-        // path accumulates integer dot products like ort and measures ~0.975
-        // here; the FP32 fallbacks (Darwin BNNS, x86 in-crate) dequantize the
-        // same weights and land ~0.83. End-task parity is proven by the DER
-        // gates / scoreboard on real audio, not by synthetic-input cosine.
-        #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
-        let floor = 0.93;
-        #[cfg(not(all(target_os = "linux", target_arch = "aarch64")))]
-        let floor = 0.70;
-        assert!(c > floor, "native ResNet34 diverged from ort, cosine={c}");
+        self.embed_one(samples, &mut Vec::new(), &mut FbankWorkspace::default())
     }
 }
 
@@ -386,6 +317,23 @@ mod batch_tests {
             }
             let c = dot / (na.sqrt() * nb.sqrt()).max(1e-12);
             assert!(c > 0.999, "batch[{i}] cosine={c}");
+        }
+    }
+
+    #[test]
+    fn batch_inference_failure_is_copied_onto_every_slot() {
+        let detail = "non-finite activation";
+        let mut local = Vec::new();
+        ResNet34Native::push_batch_inference_failure(&mut local, &[4, 1, 9], detail);
+        assert_eq!(local.len(), 3);
+        for (i, (idx, res)) in local.iter().enumerate() {
+            assert_eq!(*idx, [4, 1, 9][i]);
+            match res {
+                Err(EmbedderError::InferenceFailed { detail: got }) => {
+                    assert_eq!(got, detail);
+                }
+                other => panic!("expected InferenceFailed, got {other:?}"),
+            }
         }
     }
 }

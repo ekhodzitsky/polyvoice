@@ -371,7 +371,7 @@ fn write_output(
 }
 
 fn inference_backend_label() -> &'static str {
-    #[cfg(feature = "infer")]
+    #[cfg(feature = "backend-tract")]
     {
         match polyvoice::onnx::InferenceBackend::resolve() {
             #[cfg(any())]
@@ -380,7 +380,7 @@ fn inference_backend_label() -> &'static str {
             polyvoice::onnx::InferenceBackend::Tract => "tract",
         }
     }
-    #[cfg(not(feature = "infer"))]
+    #[cfg(not(feature = "backend-tract"))]
     {
         "native"
     }
