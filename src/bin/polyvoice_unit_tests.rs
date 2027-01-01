@@ -216,15 +216,26 @@ fn cmd_diarize_rejects_models_cache_traversal() {
 }
 
 #[test]
-fn cmd_diarize_rejects_vbx_plda_dir_traversal() {
+fn cmd_diarize_accepts_relative_plda_dir_before_model_resolution() {
     let dir = tempfile::tempdir().unwrap();
     let mut args = base_args();
     args.wav = Some(temp_wav_file(&dir));
-    args.vbx_plda_dir = Some(PathBuf::from("a/../../b"));
-    let err = cmd_diarize(args).err().unwrap();
-    let msg = format!("{err:#}");
-    assert!(msg.contains("vbx_plda_dir"), "{msg}");
-    assert!(msg.contains("path traversal"), "{msg}");
+    args.models_cache = Some(dir.path().join("cache"));
+    args.vbx_plda_dir = Some(PathBuf::from("../models/plda"));
+    args.clusterer = "kmeans".to_string();
+    let err = cmd_diarize(args).unwrap_err();
+    assert!(err.to_string().contains("unknown --clusterer"), "{err:#}");
+}
+
+#[test]
+fn cmd_diarize_legacy_still_errors_before_input_validation() {
+    let mut args = base_args();
+    args.legacy = true;
+    let err = cmd_diarize(args).unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("--legacy is not available in this build")
+    );
 }
 
 #[test]

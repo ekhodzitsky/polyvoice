@@ -70,7 +70,7 @@ struct Args {
     /// turns instead of Hungarian-stitching windows into file-global tracks.
     #[arg(long, default_value_t = false)]
     reconstruct: bool,
-    /// Rejected. The v2 bench does not apply duration pruning; omit this flag.
+    /// Accepted for compatibility. The v2 bench ignores duration pruning.
     #[arg(long)]
     min_cluster_secs: Option<f64>,
     /// Optional .uem file. Restricts DER to the scored regions per file (frames
@@ -325,15 +325,13 @@ fn reject_invalid_collar(collar: f64) -> Result<()> {
 fn build_runner(args: &Args) -> Result<BenchRunner> {
     // Reject before the registry walk so a set flag cannot download models.
     reject_invalid_collar(args.collar)?;
-    if args.min_cluster_secs.is_some() {
-        anyhow::bail!(
-            "--min-cluster-secs is rejected: the v2 bench does not apply duration pruning; omit the flag"
-        );
-    }
     match args.pipeline.as_str() {
         "legacy" => cli_common::require_onnx("--pipeline legacy")?,
         "v2" => {}
         other => anyhow::bail!("unknown --pipeline '{other}' (accepted value is 'v2')"),
+    }
+    if args.min_cluster_secs.is_some() {
+        eprintln!("warning: --min-cluster-secs is ignored by the v2 pipeline");
     }
     let profile: Profile = args.profile.parse()?;
     let registry = ModelRegistry::default().context("registry")?;

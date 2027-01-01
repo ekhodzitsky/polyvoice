@@ -373,27 +373,24 @@ fn args_reject_unknown_flag_and_missing_dataset() {
 }
 
 #[test]
-fn min_cluster_secs_is_rejected_before_registry() {
+fn legacy_pipeline_still_errors_with_min_cluster_secs() {
     let args = Args::try_parse_from([
         "polyvoice-bench",
         "/tmp/dataset",
+        "--pipeline",
+        "legacy",
         "--min-cluster-secs",
         "0.5",
     ])
     .unwrap();
     let Err(err) = build_runner(&args) else {
-        panic!("expected --min-cluster-secs to be rejected");
+        panic!("expected legacy pipeline rejection");
     };
-    let msg = err.to_string();
     assert!(
-        msg.contains("--min-cluster-secs is rejected"),
-        "unexpected error: {msg}"
+        err.to_string()
+            .contains("--pipeline legacy is not available in this build"),
+        "{err:#}"
     );
-    assert!(
-        msg.contains("does not apply duration pruning"),
-        "unexpected error: {msg}"
-    );
-    assert!(msg.contains("omit the flag"), "unexpected error: {msg}");
 }
 
 #[test]

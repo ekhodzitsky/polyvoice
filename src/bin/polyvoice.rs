@@ -233,16 +233,13 @@ fn cmd_diarize(args: DiarizeArgs) -> Result<()> {
     if !wav.is_file() {
         anyhow::bail!("No such file: {}", wav.display());
     }
-    // ParentDir only: a name like `foo..bar` is not traversal, and the check
-    // does not depend on the path being UTF-8. Reject before the registry.
-    if let Some(ref cache) = models_cache {
-        reject_parent_dir(cache, "models_cache")?;
-    }
-    if let Some(ref plda) = vbx_plda_dir {
-        reject_parent_dir(plda, "vbx_plda_dir")?;
-    }
+    // The registry writes to the cache. A user-supplied PLDA directory
+    // is read-only and may be relative to a parent directory.
     let registry = match models_cache {
-        Some(p) => ModelRegistry::with_cache_dir(&p).context("failed to open models cache")?,
+        Some(p) => {
+            check_cache_path(&p)?;
+            ModelRegistry::with_cache_dir(&p).context("failed to open models cache")?
+        }
         None => ModelRegistry::default().context("failed to resolve default models cache")?,
     };
 
@@ -345,12 +342,12 @@ fn write_output(
 }
 
 /// Reject a path whose components include `..`. Absolute paths stay valid.
-fn reject_parent_dir(path: &Path, label: &str) -> Result<()> {
+fn check_cache_path(path: &Path) -> Result<()> {
     if path
         .components()
         .any(|c| matches!(c, std::path::Component::ParentDir))
     {
-        anyhow::bail!("{label} path traversal rejected");
+        anyhow::bail!("models_cache path traversal rejected");
     }
     Ok(())
 }
@@ -568,23 +565,23 @@ fn main() -> Result<()> {
 #[allow(clippy::unwrap_used)]
 #[cfg(test)]
 mod path_checks {
-    use super::reject_parent_dir;
+    use super::check_cache_path;
     use std::path::Path;
 
     #[test]
     fn parent_component_rejected_but_dotdot_inside_a_name_is_kept() {
-        assert!(reject_parent_dir(Path::new("foo..bar"), "models_cache").is_ok());
-        assert!(reject_parent_dir(Path::new("/opt/polyvoice/models"), "vbx_plda_dir").is_ok());
-        let err = reject_parent_dir(Path::new("../escape"), "models_cache").unwrap_err();
+        assert!(check_cache_path(Path::new("foo..bar")).is_ok());
+        assert!(check_cache_path(Path::new("/opt/polyvoice/models")).is_ok());
+        let err = check_cache_path(Path::new("../escape")).unwrap_err();
         assert!(format!("{err:#}").contains("path traversal"));
-        let err = reject_parent_dir(Path::new("a/../../b"), "vbx_plda_dir").unwrap_err();
-        assert!(format!("{err:#}").contains("vbx_plda_dir"));
+        let err = check_cache_path(Path::new("a/../../b")).unwrap_err();
+        assert!(format!("{err:#}").contains("models_cache"));
         #[cfg(unix)]
         {
             use std::ffi::OsStr;
             use std::os::unix::ffi::OsStrExt;
             let raw = Path::new(OsStr::from_bytes(b"cache/\xff/../x"));
-            let err = reject_parent_dir(raw, "models_cache").unwrap_err();
+            let err = check_cache_path(raw).unwrap_err();
             assert!(format!("{err:#}").contains("path traversal"));
         }
     }
