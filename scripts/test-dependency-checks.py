@@ -10,11 +10,7 @@ import unittest
 ROOT = Path(__file__).resolve().parent.parent
 
 
-class DependencyChecks(unittest.TestCase):
-    def run_gate(self, script, failure):
-        with tempfile.TemporaryDirectory() as directory:
-            cargo = Path(directory) / "cargo"
-            cargo.write_text("""#!/usr/bin/env python3
+FAKE_CARGO = """#!/usr/bin/env python3
 import os, sys
 args = ' '.join(sys.argv[1:])
 failure = os.environ['CARGO_TEST_FAILURE']
@@ -26,18 +22,36 @@ if (failure == 'all'
 if '--locked' not in sys.argv:
     print('missing --locked', file=sys.stderr)
     sys.exit(102)
-print('polyvoice v0.21.0')
+if '-i ort' in args:
+    print('ort v2.0.0-rc.12')
+    print('polyvoice-asr v0.10.0')
+    sys.exit(0)
+print('polyvoice v1.1.0')
 if 'vad-earshot' in args:
     print('earshot v1.2.0')
 if any(flag in args for flag in ['backend-tract', 'pipeline-tract', 'cli-tract']):
     print('tract-onnx v0.23.4')
 if any(flag in args for flag in ['native', '--features cli', '--features ffi']):
     print('polyvoice-kernels v0.1.2')
+if '-e normal,build' in args:
+    if failure in ('boundary', 'growth', 'second-version'):
+        for i in range(24 if failure == 'growth' else 23):
+            print(f'allowed-{i} v1.0.0')
+        print('allowed-0 v2.0.0' if failure == 'second-version' else 'allowed-0 v1.0.0 (*)')
+    if failure == 'json' and '--features infer,clusterer' in args:
+        print('serde_json v1.0.158')
 if failure == 'leak':
     print('ort v2.0.0-rc.12')
 if '--features infer' in args and failure in ('tract-core', 'ort-sys'):
     print(f'{failure} v1.0.0')
-""")
+"""
+
+
+class DependencyChecks(unittest.TestCase):
+    def run_gate(self, script, failure):
+        with tempfile.TemporaryDirectory() as directory:
+            cargo = Path(directory) / "cargo"
+            cargo.write_text(FAKE_CARGO)
             cargo.chmod(0o755)
             return subprocess.run(
                 ["bash", str(ROOT / "scripts" / script)],
@@ -73,6 +87,22 @@ if '--features infer' in args and failure in ('tract-core', 'ort-sys'):
         result = self.run_gate("check-ort-free.sh", "leak")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("FAIL: ort leaked", result.stdout)
+
+    def test_core_budget_counts_distinct_package_versions(self):
+        gate = self.run_gate("check-zero-deps.sh", "boundary")
+        self.assertEqual(gate.returncode, 0, gate.stdout + gate.stderr)
+        self.assertIn("23/23", gate.stdout)
+        for failure in ("growth", "second-version"):
+            with self.subTest(failure=failure):
+                gate = self.run_gate("check-zero-deps.sh", failure)
+                self.assertNotEqual(gate.returncode, 0)
+                self.assertIn("24/23", gate.stdout)
+
+    def test_optional_dependency_cannot_hide_under_the_budget(self):
+        gate = self.run_gate("check-zero-deps.sh", "json")
+        self.assertNotEqual(gate.returncode, 0)
+        self.assertIn("serde_json", gate.stdout)
+        self.assertIn("infer,clusterer", gate.stdout)
 
     def test_infer_rejects_backend_dependencies(self):
         for package in ("tract-core", "ort-sys"):

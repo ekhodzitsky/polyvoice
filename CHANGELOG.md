@@ -26,6 +26,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Reduce the core from 32 to 23 normal and build dependencies with the
+  checked-in lockfile. `infer` and `clusterer` keep the same graph. VBx
+  enables `ndarray`, and JSON output dependencies follow the CLI, MCP
+  and FFI features. Result types still support Serde.
 - The v2 benchmark accepts `--min-cluster-secs` and warns that it has no
   effect. CLI help clarifies that `--legacy` is unavailable and that
   `--latency-preset` sets only the embedding window.

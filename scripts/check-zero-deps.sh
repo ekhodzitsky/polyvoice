@@ -1,15 +1,14 @@
 #!/usr/bin/env bash
 # Zero-dependency aspiration gate for polyvoice.
 #
-# Layers checked (normal dependency graph only, `-e normal`):
+# The core budget includes build dependencies; runtime exclusions use normal edges.
+#   0. At most 23 external package versions for core and supplied sessions
 #   1. No `ort` in intentional pure-Rust library combos (delegates to check-ort-free.sh)
 #   2. No `earshot` without feature `vad-earshot`
 #   3. No `tract` without feature `backend-tract`; `backend-tract` /
 #      `pipeline-tract` must not pull `ort`
 #
-# This freezes *invariants* so regressions reintroduce native deps into the
-# BYO / product kernel surfaces. Production CLI is kernels (`cli`); this
-# crate has no `ort`. Tract is opt-in (`backend-tract` / `cli-tract`).
+# The production CLI uses native kernels. Tract is opt-in via backend-tract or cli-tract.
 # An **opt-in** pure-Rust v2 path exists (backend-tract + powerset rewrite +
 # FP32 ResNet) — see docs/strategy/zero-deps.md — but is not product default.
 set -euo pipefail
@@ -43,6 +42,29 @@ require_pkg() {
   fi
   echo "OK: ${pkg} present in ${label}"
 }
+
+# Count name/version pairs, ignoring repeated nodes, proc-macro annotations
+# and the root package. Tests and workspace siblings are separate consumers.
+check_core_budget() {
+  local label="$1" graph count limit=23
+  shift
+  graph="$(cargo tree --locked -p polyvoice -e normal,build --prefix none "$@")" || exit 1
+  count="$(awk '$1 != "polyvoice" && $2 ~ /^v/ {seen[$1, $2] = 1}
+      END {for (key in seen) n++; print n+0}' <<< "$graph")"
+  if (( count > limit )) || ! grep -q '^polyvoice v' <<< "$graph" ||
+      grep -Eq '^(anyhow|ndarray|serde_json|tracing-attributes) v' <<< "$graph"; then
+    echo "FAIL: $label core graph ($count/$limit packages)"
+    printf '%s\n' "$graph"
+    exit 1
+  fi
+  echo "OK: $label core graph ($count/$limit packages)"
+}
+
+echo "=== 0. core dependency budget ==="
+check_core_budget default
+check_core_budget minimal --no-default-features
+check_core_budget infer --no-default-features --features infer
+check_core_budget infer,clusterer --no-default-features --features infer,clusterer
 
 echo "=== 1. ort-free library graphs ==="
 bash scripts/check-ort-free.sh
