@@ -46,7 +46,8 @@ dependencies and one additional build dependency, down from 32 combined.
 The same package totals were verified with `cargo tree` for Linux x86_64,
 Windows x86_64 MSVC and wasm32-unknown-unknown.
 
-`scripts/check-zero-deps.sh` enforces the 23-package limit for the core.
+`scripts/check-zero-deps.sh` enforces the 23-package limit with default
+features, empty features, `infer`, `clusterer` and their combination.
 It counts distinct name/version pairs from
 `cargo tree --locked -p polyvoice --no-default-features -e normal,build --prefix none`,
 excluding Polyvoice itself. Counts in applications can differ with the target,

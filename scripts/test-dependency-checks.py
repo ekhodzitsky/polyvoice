@@ -26,18 +26,27 @@ if '-i ort' in args:
     print('ort v2.0.0-rc.12')
     print('polyvoice-asr v0.10.0')
     sys.exit(0)
+if failure == 'misplaced-root':
+    print('other-root v1.0.0')
 print('polyvoice v1.1.0')
 if 'vad-earshot' in args:
     print('earshot v1.2.0')
 if any(flag in args for flag in ['backend-tract', 'pipeline-tract', 'cli-tract']):
     print('tract-onnx v0.23.4')
 if any(flag in args for flag in ['native', '--features cli', '--features ffi']):
-    print('polyvoice-kernels v0.1.2')
+    print('polyvoice-kernels v0.1.4')
 if '-e normal,build' in args:
-    if failure in ('boundary', 'growth', 'second-version'):
+    if failure == 'invalid-row':
+        print('unrecognized entry')
+    if failure == 'build-runtime' and '--features infer,clusterer' in args:
+        print('tract-core v0.23.4')
+    if failure in ('boundary', 'growth', 'second-version', 'older-polyvoice'):
         for i in range(24 if failure == 'growth' else 23):
             print(f'allowed-{i} v1.0.0')
-        print('allowed-0 v2.0.0' if failure == 'second-version' else 'allowed-0 v1.0.0 (*)')
+        if failure == 'older-polyvoice':
+            print('polyvoice v1.0.0')
+        else:
+            print('allowed-0 v2.0.0' if failure == 'second-version' else 'allowed-0 v1.0.0 (*)')
     if failure == 'json' and '--features infer,clusterer' in args:
         print('serde_json v1.0.158')
 if failure == 'leak':
@@ -92,11 +101,24 @@ class DependencyChecks(unittest.TestCase):
         gate = self.run_gate("check-zero-deps.sh", "boundary")
         self.assertEqual(gate.returncode, 0, gate.stdout + gate.stderr)
         self.assertIn("23/23", gate.stdout)
-        for failure in ("growth", "second-version"):
+        for failure in ("growth", "second-version", "older-polyvoice"):
             with self.subTest(failure=failure):
                 gate = self.run_gate("check-zero-deps.sh", failure)
                 self.assertNotEqual(gate.returncode, 0)
                 self.assertIn("24/23", gate.stdout)
+
+    def test_malformed_graph_cannot_pass_the_budget(self):
+        for failure in ("misplaced-root", "invalid-row"):
+            with self.subTest(failure=failure):
+                gate = self.run_gate("check-zero-deps.sh", failure)
+                self.assertNotEqual(gate.returncode, 0)
+                self.assertIn("FAIL:", gate.stdout)
+
+    def test_build_edge_cannot_pull_a_runtime_into_the_core(self):
+        gate = self.run_gate("check-zero-deps.sh", "build-runtime")
+        self.assertNotEqual(gate.returncode, 0)
+        self.assertIn("tract-core", gate.stdout)
+        self.assertIn("infer,clusterer", gate.stdout)
 
     def test_optional_dependency_cannot_hide_under_the_budget(self):
         gate = self.run_gate("check-zero-deps.sh", "json")

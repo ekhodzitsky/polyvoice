@@ -49,10 +49,18 @@ check_core_budget() {
   local label="$1" graph count limit=23
   shift
   graph="$(cargo tree --locked -p polyvoice -e normal,build --prefix none "$@")" || exit 1
-  count="$(awk '$1 != "polyvoice" && $2 ~ /^v/ {seen[$1, $2] = 1}
-      END {for (key in seen) n++; print n+0}' <<< "$graph")"
-  if (( count > limit )) || ! grep -q '^polyvoice v' <<< "$graph" ||
-      grep -Eq '^(anyhow|ndarray|serde_json|tracing-attributes) v' <<< "$graph"; then
+  if ! count="$(awk '
+      $2 !~ /^v[0-9]+[.][0-9]+[.][0-9]+/ {exit 1}
+      NR == 1 {if ($1 != "polyvoice") exit 1; next}
+      !seen[$1, $2]++ {n++}
+      END {if (!NR) exit 1; print n+0}
+  ' <<< "$graph")"; then
+    echo "FAIL: unexpected cargo tree output for $label"
+    printf '%s\n' "$graph"
+    exit 1
+  fi
+  if (( count > limit )) ||
+      grep -Eq '^(anyhow|ndarray|serde_json|tracing-attributes|tract-.*|ort(-sys)?|polyvoice-kernels) v' <<< "$graph"; then
     echo "FAIL: $label core graph ($count/$limit packages)"
     printf '%s\n' "$graph"
     exit 1
@@ -63,8 +71,9 @@ check_core_budget() {
 echo "=== 0. core dependency budget ==="
 check_core_budget default
 check_core_budget minimal --no-default-features
-check_core_budget infer --no-default-features --features infer
-check_core_budget infer,clusterer --no-default-features --features infer,clusterer
+for features in infer clusterer infer,clusterer; do
+  check_core_budget "--features $features" --no-default-features --features "$features"
+done
 
 echo "=== 1. ort-free library graphs ==="
 bash scripts/check-ort-free.sh
@@ -72,7 +81,7 @@ bash scripts/check-ort-free.sh
 echo ""
 echo "=== 2. earshot stays opt-in ==="
 fail_if_pkg earshot "--no-default-features" --no-default-features
-fail_if_pkg earshot "default features" 
+fail_if_pkg earshot "default features"
 # With feature, must pull earshot (weights-in-crate pure-Rust VAD).
 require_pkg earshot "--features vad-earshot" --features vad-earshot
 # vad-earshot alone must not require ort.
