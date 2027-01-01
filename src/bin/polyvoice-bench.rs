@@ -70,7 +70,7 @@ struct Args {
     /// turns instead of Hungarian-stitching windows into file-global tracks.
     #[arg(long, default_value_t = false)]
     reconstruct: bool,
-    /// Rejected. The v2 bench does not apply duration pruning; omit this flag.
+    /// Accepted for compatibility. The v2 bench ignores duration pruning.
     #[arg(long)]
     min_cluster_secs: Option<f64>,
     /// Optional .uem file. Restricts DER to the scored regions per file (frames
@@ -325,15 +325,13 @@ fn reject_invalid_collar(collar: f64) -> Result<()> {
 fn build_runner(args: &Args) -> Result<BenchRunner> {
     // Reject before the registry walk so a set flag cannot download models.
     reject_invalid_collar(args.collar)?;
-    if args.min_cluster_secs.is_some() {
-        anyhow::bail!(
-            "--min-cluster-secs is rejected: the v2 bench does not apply duration pruning; omit the flag"
-        );
-    }
     match args.pipeline.as_str() {
         "legacy" => cli_common::require_onnx("--pipeline legacy")?,
         "v2" => {}
         other => anyhow::bail!("unknown --pipeline '{other}' (accepted value is 'v2')"),
+    }
+    if args.min_cluster_secs.is_some() {
+        eprintln!("warning: --min-cluster-secs is ignored by the v2 pipeline");
     }
     let profile: Profile = args.profile.parse()?;
     let registry = ModelRegistry::default().context("registry")?;
@@ -347,6 +345,7 @@ fn build_runner(args: &Args) -> Result<BenchRunner> {
         .transpose()?;
     let resolved_ep = explicit_ep.unwrap_or_else(polyvoice::pipeline_v2::ExecutionProvider::auto);
 
+    let (seg_id, emb_id) = loader_model_ids(args.embedder.as_deref());
     if let Some(id) = args.embedder.as_deref() {
         if !matches!(id, "cam_pp_int8" | "cam_pp_fp32") {
             anyhow::bail!("unknown --embedder '{id}' (expected cam_pp_int8 or cam_pp_fp32)");
@@ -354,6 +353,11 @@ fn build_runner(args: &Args) -> Result<BenchRunner> {
         if !cfg!(feature = "backend-tract") {
             anyhow::bail!(
                 "--embedder requires `--features cli,backend-tract` (native powerset + tract CAM++)"
+            );
+        }
+        if id != emb_id {
+            eprintln!(
+                "warning: --embedder {id} is ignored by the Tract-only pipeline; using {emb_id}"
             );
         }
     }
@@ -389,12 +393,12 @@ fn build_runner(args: &Args) -> Result<BenchRunner> {
     cfg.experimental.binarization = binarization;
     cfg.experimental.embedder_model = args.embedder.clone();
     cfg.experimental.reconstruct = args.reconstruct;
+    cfg.strict_inference = true;
     if let Some(mcs) = args.min_cluster_size {
         cfg.min_cluster_size = mcs;
     }
     // Hash the files the loader opens, not the manifest profile pair when
     // those ids differ.
-    let (seg_id, emb_id) = loader_model_ids(args.embedder.as_deref());
     let seg_path = registry
         .ensure(seg_id)
         .with_context(|| format!("ensure segmenter {seg_id}"))?;

@@ -5,7 +5,7 @@ Stable CPU speaker diarization for Rust, Python, C and the command line.
 [![Crates.io](https://img.shields.io/crates/v/polyvoice)](https://crates.io/crates/polyvoice)
 [![PyPI](https://img.shields.io/pypi/v/polyvoice)](https://pypi.org/project/polyvoice/)
 [![Downloads](https://img.shields.io/crates/d/polyvoice)](https://crates.io/crates/polyvoice)
-[![Docs.rs](https://docs.rs/polyvoice/badge.svg)](https://docs.rs/polyvoice/1.0.0/polyvoice/)
+[![Docs.rs](https://docs.rs/polyvoice/badge.svg)](https://docs.rs/polyvoice/1.1.0/polyvoice/)
 [![CI](https://github.com/ekhodzitsky/polyvoice/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/ekhodzitsky/polyvoice/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/ekhodzitsky/polyvoice)](https://github.com/ekhodzitsky/polyvoice/releases)
 [![Codecov](https://codecov.io/gh/ekhodzitsky/polyvoice/branch/master/graph/badge.svg)](https://codecov.io/gh/ekhodzitsky/polyvoice)
@@ -18,6 +18,19 @@ ResNet34 embeddings, VBx clustering with automatic speaker count. One
 neural model pair, with no gated model access. Code and neural weights are MIT;
 VBx PLDA parameters are CC-BY-4.0 (see [NOTICE](NOTICE)).
 Python, C FFI and a CLI ship from the same crate.
+
+Rust [1.1.0](https://crates.io/crates/polyvoice/1.1.0) and
+[kernels 0.1.4](https://crates.io/crates/polyvoice-kernels/0.1.4) were released
+on crates.io only. The Python wheels, prebuilt binaries and full platform
+measurements below apply to 1.0.0.
+
+## Rust library with your own inference engine
+
+Use `polyvoice = "1.1"` for `FbankExtractor::prepare_embedding_into`,
+`features::FbankWorkspace` and `embedder::normalize_embedding`.
+Enable `infer` for `FbankOnnxExtractor::from_runtimes` with your own
+`onnx::InferenceRuntime` sessions. Loading a file with
+`FbankOnnxExtractor::new` requires `backend-tract`.
 
 ## Examples
 
@@ -131,12 +144,12 @@ audio (f32 PCM)
 |---|---|
 | Linux x86_64 / ARM64, macOS ARM64, Windows x86_64 | [Pre-built binaries](https://github.com/ekhodzitsky/polyvoice/releases/latest) |
 | Rust library (kernels, no ort) | `cargo add polyvoice --features "pipeline-native,vbx"` |
-| CLI from source | `cargo install polyvoice --version 1.0.0 --locked --features cli` |
+| CLI from source | `cargo install polyvoice --version 1.1.0 --locked --features cli` |
 | Python 3.12 wheels | `python -m pip install polyvoice==1.0.0` |
 
 ```toml
 [dependencies]
-polyvoice = { version = "1", features = ["pipeline-native", "vbx"] }
+polyvoice = { version = "1.1", features = ["pipeline-native", "vbx"] }
 ```
 
 rustc **1.94**. Default features are empty: the published crate is the

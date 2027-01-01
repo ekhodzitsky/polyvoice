@@ -111,9 +111,6 @@ fn bench_rejects_empty_uem_before_models() {
 #[cfg(feature = "cli")]
 #[test]
 fn bench_rejects_unknown_pipeline() {
-    if !require_models(&["powerset_int8.onnx", "resnet34_int8.onnx"]) {
-        return;
-    }
     bench_cmd()
         .args(["/tmp/whatever", "--pipeline", "bogus"])
         .assert()
@@ -121,6 +118,27 @@ fn bench_rejects_unknown_pipeline() {
         .stderr(predicate::str::contains(
             "unknown --pipeline 'bogus' (accepted value is 'v2')",
         ));
+}
+
+#[cfg(feature = "cli")]
+#[test]
+fn bench_ignores_min_cluster_secs_and_warns_on_stderr() {
+    // Stop at profile validation to keep this check independent of model files.
+    bench_cmd()
+        .args([
+            "/tmp/whatever",
+            "--min-cluster-secs",
+            "0.5",
+            "--profile",
+            "garbage",
+        ])
+        .assert()
+        .failure()
+        .stdout(predicate::str::is_empty())
+        .stderr(predicate::str::contains(
+            "warning: --min-cluster-secs is ignored",
+        ))
+        .stderr(predicate::str::contains("unknown profile 'garbage'"));
 }
 
 #[cfg(feature = "cli")]

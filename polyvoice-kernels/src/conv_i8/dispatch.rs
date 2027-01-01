@@ -484,4 +484,3 @@ fn run_from_xq(
     });
     true
 }
-

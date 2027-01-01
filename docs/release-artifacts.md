@@ -8,10 +8,10 @@ source-tree test or successful compilation alone does not qualify a release.
 
 | Surface | Linux x86_64 | Linux ARM64 | macOS ARM64 | Windows x86_64 |
 |---------|--------------|-------------|-------------|----------------|
-| CLI binary | Ubuntu 24.04 | Ubuntu 24.04 | macOS 14 | Windows Server 2022 / MSVC |
+| CLI binary | Ubuntu 24.04 | Ubuntu 24.04 | macOS 15 | Windows Server 2022 / MSVC |
 | C library + header archive | Same host | Same host | Same host | Same host; includes import library |
 | Python wheel | CPython 3.12 | CPython 3.12 | CPython 3.12 | CPython 3.12 |
-| Packaged Rust consumers | BYO, BYO+VBx, native, local | Same | Same | Same |
+| Packaged Rust consumers | BYO, BYO+VBx, infer, native, local | Same | Same | Same |
 
 These are the tested hosts, not a promise of compatibility with every older OS.
 Linux is GNU/glibc, with Rust kernels and no system OpenBLAS. Wheels must pass
@@ -60,6 +60,8 @@ the platform C compiler, Cargo and native loader inspection tools. It:
    with `--no-index --no-deps`; compiles a C caller against the extracted
    library and header; builds external Rust consumers from the extracted
    `.crate` with empty defaults, BYO+VBx, native+VBx and local-only features.
+   A separate `infer` run checks the extracted crate with supplied sessions
+   and rejects Tract, ORT or native kernels in its normal and build graph.
 4. Runs real native inference, requires nonempty bounded speaker turns and
    the expected crate version, and checks the C invalid-sample-rate status.
    Missing data or failed inference is an error, never a skip.
@@ -136,9 +138,9 @@ requirement for Darwin performance timing.
 
 ## Published dependency prerequisite
 
-The changed native kernels are prepared as **0.1.3**; core requires at least
-that version. The already published 0.1.2 lacks `system-openblas` and cannot
-satisfy the current core package, even though workspace builds succeed.
+Rust 1.1.0 requires at least `polyvoice-kernels` 0.1.4. Both were published
+on crates.io only. Their source commits are `28bf637` and `e56b283`, respectively.
+Python wheels and GitHub binaries remain at 1.0.0.
 
 PR/manual checks package both crates and use **unpacked kernel archives** as
 an explicit prepublication patch. They do not use the kernel source directory
@@ -156,7 +158,7 @@ publishes kernels automatically or silently weakens this prerequisite.
 
 The 0.1.3 package audit found and restored the public
 `POWERSET_MIN_SAMPLES` export from 0.1.2. CI compares against the published
-0.1.2 API on Linux and on both Apple backends. The kernel archive includes
+0.1.4 API on Linux and on both Apple backends. The kernel archive includes
 the MIT copyright/license notice and a backend/dependency README. This work
 does not change numerical kernels or select a new default backend.
 
@@ -175,7 +177,7 @@ Before a separately authorized publication:
 1. Choose a clean, reviewed commit with successful CI, including kernel API
    checks and staged artifact consumers. Record its SHA and archive SHA-256.
 2. Run `cargo publish --dry-run --locked -p polyvoice-kernels` from that commit.
-   Inspect `target/package/polyvoice-kernels-0.1.3.crate`, including its
+   Inspect `target/package/polyvoice-kernels-0.1.4.crate`, including its
    `.cargo_vcs_info.json`, manifest, README, license and source files. A dry-run
    verifies packaging/building; it does not upload or prove registry availability.
 3. Obtain explicit publication approval for that version and commit. Only then
@@ -195,8 +197,8 @@ Locally, package both crates and run the harness with their archive paths:
 ```bash
 cargo package --locked --no-verify -p polyvoice-kernels -p polyvoice
 python scripts/smoke-release-artifacts.py \
-  --crate target/package/polyvoice-1.0.0.crate \
-  --staged-kernel target/package/polyvoice-kernels-0.1.3.crate \
+  --crate target/package/polyvoice-1.1.0.crate \
+  --staged-kernel target/package/polyvoice-kernels-0.1.4.crate \
   --report /tmp/polyvoice-package-report.json
 ```
 

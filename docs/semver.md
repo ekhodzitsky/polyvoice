@@ -16,7 +16,7 @@ see [the gate](#semver-gate) below. CLI help snapshots, the FFI header, and
 ## Advertised surfaces
 
 The frozen Rust surface is **every `pub` item that is not `#[doc(hidden)]`
-and is reachable in one of the four checked feature sets** below. The
+and is reachable in one of the seven checked feature sets** below. The
 "Contract" column names the entry points consumers should build on; other
 public items in those sets are checked the same way.
 
@@ -25,6 +25,8 @@ public items in those sets are checked the same way.
 | Product library (`pipeline-native` + `vbx`, or `pipeline-local`) | Crate root `Pipeline`, `PipelineBuilder`, `PipelineConfig` (every field except `experimental`), `ClustererKind`, `PipelineError`; `pipeline_v2::{ConfigError, ExecutionProvider, StageTimings, MAX_AUDIO_SAMPLES}`; `ModelRegistry`, `ProfileModels`, `RegistryError`, `models::{Manifest, ManifestError}`; `clusterer::{AsNormConfig, CohortSource, DomainProfile, VOXCONVERSE, AMI}`; `VbxClusterer`, `VbxClustererConfig`; `wav::load_audio` | semver sets `product`, `local`; rustdoc |
 | Result types | `types::{DiarizationResult, SpeakerTurn, Segment, SpeakerSummary, AudioMeta, Provenance, SpeakerId, TimeRange, Confidence, Profile, SampleRate}` | every semver set; JSON schema |
 | BYO / no inference runtime | `pipeline::{LegacyPipeline, LegacyPipelineError}`, `streaming::{StreamingPipeline, LatencyPreset}`, `Embedder`, `EmbedderError`, `EnergyVad`, `VadConfig`, `VadError`, `VoiceActivityDetector`, `DiarizationConfig`, `ClusterConfig`, `ConfigError`, `Clusterer`, `ClustererError`, `AhcClusterer`, `VbxClusterer::from_dir` (`vbx`) with `--no-default-features` | semver sets `byo`, `byo-vbx`; `docs/library-mode.md`; job `ort-free-core` |
+| Supplied sessions | `FbankOnnxExtractor::from_runtimes`, `fbank_onnx::SessionPoolError`, `onnx::InferenceRuntime`, tensors, errors and CPU helpers | `byo-infer`, `byo-infer-vbx` |
+| Speaker features | `FbankExtractor::prepare_embedding_into`, `features::FbankWorkspace`, `embedder::normalize_embedding` | every set |
 | CLI (`--features cli`) | Flags in `tests/snapshots/snapshot_cli_test__help_top_level.snap` | insta snapshot |
 | Python | `polyvoice.Pipeline`, `polyvoice.DiarizationResult` | wheel tests |
 | C FFI | [`include/polyvoice.h`](../include/polyvoice.h) ABI v3 | `ffi_smoke` |
@@ -67,9 +69,9 @@ Which Rust additions stay compatible is decided per type, not by habit:
 - `#[doc(hidden)]` items: `cli_common`, `clusterer::{plda, assign,
   short_filter}`, `models::{adapter, metadata, verify}` — still compiled,
   ignored by `cargo-semver-checks`
-- tract (`cli-tract`, `pipeline-tract`, `backend-tract`) and BYO ONNX-file
-  adapters on tract; `ExecutionProvider` values other than `Cpu` / `auto`
-  are rejected by `PipelineBuilder::validate` on product builds
+- Tract execution characteristics and model support. The compatibility check
+  covers Rust signatures including the file constructor. Product builds
+  accept only CPU and auto providers.
 - MCP protocol/tool API (`mcp`); experimental even though its engine is native
 - Silero, CAM++ / ECAPA / ERes2Net, EP-only knobs
 - Domain profile `callhome` (uncalibrated placeholder)
@@ -80,9 +82,12 @@ The CLI rejects `--legacy`; it is not a supported runtime fallback.
 
 ## Semver gate
 
-`scripts/check-semver.sh` compares the working tree with the **latest `v*`
-tag** (override: `SEMVER_BASELINE=<rev>`) using `cargo-semver-checks`, once
-per feature set:
+The crates.io-only 1.1.0 release has no Git tag. The baseline is
+`28bf637dd31fb5dbd63a591e749640ff4ba4b29d` until a newer reachable stable
+`vX.Y.Z` tag exists. Tags on the candidate itself and prerelease tags are
+excluded. To compare another revision, set `SEMVER_BASELINE=<rev>`.
+For a future crates.io-only release update the pinned SHA and its regression
+test. Kernel compatibility is checked against the published 0.1.4 API.
 
 | Set | Features |
 |-----|----------|
@@ -90,19 +95,20 @@ per feature set:
 | `byo` | none |
 | `byo-vbx` | `clusterer`, `vbx` |
 | `local` | `pipeline-local` |
+| `byo-infer` | `infer` |
+| `byo-infer-vbx` | `infer`, `vbx` |
+| `tract-compat` | `backend-tract`, `embedder`, `segmentation`, `clusterer` |
 
-Every run passes `--release-type minor`, so the 0.x compatibility lints are
-evaluated instead of being waived by the version bump. A detected break is
-accepted only when the crate's major or minor version is above the baseline's **and**
-`CHANGELOG.md` has a `### Breaking` section under `## [Unreleased]` or
-the current version heading;
-otherwise the job fails and names what is missing. A set whose features do
-not exist at the baseline is skipped: a feature introduced after the last
-release has no contract until that release is tagged.
+The Tract set checks source compatibility while the runtime remains
+experimental. The gate skips features absent at the baseline and standalone
+`infer` before 1.1.0. Each comparison assumes a minor change. On stable
+releases a detected break requires a higher major version and a
+`### Breaking` section under Unreleased or the current version.
 
 `scripts/check-semver.sh --probe` hides `EnergyVad` and the crate-root
-`Pipeline` in a scratch copy and requires every compared set to report the
-removal. CI runs the gate and the probe on every push.
+`Pipeline` in a scratch copy and requires every compared set to report a
+removal. CI runs both checks on full builds. Regression tests separately
+check streaming boundaries, embedding validation, CLI inputs and MCP output.
 
 ## Release-candidate window
 
@@ -120,19 +126,19 @@ promoted. At promotion, all gates in [readiness](../PRODUCTION-READINESS.md)
 must pass and no release-blocking regression may remain open. Experimental
 MCP/tract and companion ASR do not expand the frozen batch-product scope.
 
-## Bumps while 0.x
-
-Cargo treats 0.x minor releases as potentially breaking. Before and during
-release-candidate qualification we do **not** break the advertised surface silently:
+## Versioning after 1.0
 
 | Change | Version |
-|--------|---------|
-| Breaking on a frozen surface | `0.x+1.0` **and** CHANGELOG `### Breaking` |
-| Additive on a frozen surface | `0.x.y+1` or the next minor, CHANGELOG `### Added` |
-| Out-of-freeze only | patch or minor; say so in CHANGELOG |
+|---|---|
+| Compatible fix | Patch |
+| Additive API with compatible defaults | Minor |
+| Removal or incompatible default | Major, with migration notes |
 
-`1.0.0` is the first release that treats a frozen-surface break as a **major**.
-Do not ship `1.0.0` from this document alone.
+Use `bash scripts/bump-version.sh --rust-only 1.2.0` for a Rust release or
+`bash scripts/bump-version.sh --python-only 1.0.1` for a Python release.
+The original single-version invocation updates both. A push of a `v*` tag
+starts the combined publishing workflow. Do not push one for an independent
+Rust or Python release.
 
 ## How to change a frozen symbol
 

@@ -82,4 +82,3 @@ unsafe fn store16_i8(
         vst1q_s8(dst, vcombine_s8(vqmovn_s16(a), vqmovn_s16(b)));
     }
 }
-

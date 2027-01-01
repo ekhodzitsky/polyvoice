@@ -18,7 +18,7 @@
 //! [`EarshotVad`] follows the crate-wide
 //! [frame contract](crate::vad::VoiceActivityDetector#frame-contract):
 //! [`VoiceActivityDetector::process`] accepts only multiples of
-//! [`FRAME_SIZE`] samples and emits exactly
+//! `FRAME_SIZE` samples and emits exactly
 //! one speech probability in `[0, 1]` per complete frame. Partial chunks are
 //! rejected with [`VadError::InvalidChunkSize`] — there is no hidden buffering
 //! inside `process`, so frame indices always line up with the caller's input.

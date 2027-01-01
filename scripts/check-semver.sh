@@ -1,12 +1,9 @@
 #!/usr/bin/env bash
 # Semver gate for the advertised Rust surfaces (docs/semver.md).
 #
-# Compares the working tree against the latest release tag (override with
-# SEMVER_BASELINE=<git rev>) using cargo-semver-checks, once per advertised
-# feature set, always assuming a *minor* release so the 0.x compatibility
-# lints run instead of being waived by the version bump. A detected break is
-# accepted only when the crate's major or minor version is above the baseline's and
-# CHANGELOG.md has a "### Breaking" section under Unreleased or this version.
+# Compare against the last stable release, including crates.io-only releases.
+# SEMVER_BASELINE=<git rev> selects an explicit baseline. Stable API breaks
+# require both a new major version and a CHANGELOG section.
 #
 #   scripts/check-semver.sh          # gate (CI)
 #   scripts/check-semver.sh --probe  # prove the gate sees a deliberate break
@@ -28,6 +25,9 @@ SURFACES=(
     "byo|"
     "byo-vbx|clusterer vbx"
     "local|pipeline-local"
+    "byo-infer|infer"
+    "byo-infer-vbx|infer vbx"
+    "tract-compat|backend-tract embedder segmentation clusterer"
 )
 
 mode="gate"
@@ -43,37 +43,42 @@ command -v cargo-semver-checks >/dev/null || {
 }
 
 tmp="$(mktemp -d)"
-cleanup() {
-    git worktree remove --force "$tmp/baseline" >/dev/null 2>&1 || true
-    rm -rf "$tmp"
-}
-trap cleanup EXIT
+trap 'rm -rf "$tmp"' EXIT
 
+# 1.1.0 was published without a v* tag. Ignore older tags and pre-releases.
+# Skip tags on HEAD to keep release CI from comparing the candidate to itself.
+published_baseline() {
+    local pinned=28bf637dd31fb5dbd63a591e749640ff4ba4b29d tag
+    tag=$(git tag --merged HEAD --no-contains HEAD --sort=-version:refname |
+        awk -F. '/^v[0-9]+[.][0-9]+[.][0-9]+$/ {
+            major = substr($1, 2) + 0
+            if (major > 1 || (major == 1 && ($2 > 1 || ($2 == 1 && $3 > 0)))) {
+                if (!found) print
+                found = 1
+            }
+        }')
+    echo "${tag:-$pinned}"
+}
+
+# Keep generated rustdoc output separate for baseline and candidate builds.
+unset CARGO_TARGET_DIR
 current="."
 if [ "$mode" = "gate" ]; then
-    baseline="${SEMVER_BASELINE:-$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)}"
-    if [ -z "$baseline" ]; then
-        echo "no v* tag is reachable; fetch tags or set SEMVER_BASELINE=<rev>" >&2
-        exit 2
-    fi
-    git worktree add --detach "$tmp/baseline" "$baseline" >/dev/null 2>&1
+    baseline="${SEMVER_BASELINE:-$(published_baseline)}"
     baseline_root="$tmp/baseline"
+    mkdir -p "$baseline_root"
+    git archive "$baseline" | tar -xf - -C "$baseline_root"
 else
     baseline="working tree"
     baseline_root="$PWD"
-    # Copy the tracked + untracked (non-ignored) tree and hide two frozen
-    # entry points. Hiding never breaks compilation, so a failure below can
-    # only mean the gate did not notice the removal.
-    mkdir -p "$tmp/probe"
-    git ls-files -z --cached --others --exclude-standard \
-        | tar --null -T - -cf - | tar -xf - -C "$tmp/probe"
-    sed -i \
-        -e 's|^pub mod vad;|#[doc(hidden)]\npub mod vad;|' \
-        -e 's|^pub use vad::{|#[doc(hidden)]\npub use vad::{|' \
-        -e 's|^pub mod pipeline_v2;|#[doc(hidden)]\npub mod pipeline_v2;|' \
-        -e 's|^pub use pipeline_v2::{|#[doc(hidden)]\npub use pipeline_v2::{|' \
-        "$tmp/probe/src/lib.rs"
     current="$tmp/probe"
+    mkdir -p "$current"
+    git ls-files -z --cached --others --exclude-standard \
+        | tar --null -T - -cf - | tar -xf - -C "$current"
+    # Avoid the incompatible GNU/BSD sed -i and replacement newline syntaxes.
+    awk '/^pub (mod (vad|pipeline_v2);|use (vad|pipeline_v2)::)/ {print "#[doc(hidden)]"}
+         {print}' "$current/src/lib.rs" >"$tmp/hidden.rs"
+    mv "$tmp/hidden.rs" "$current/src/lib.rs"
     echo "probe: EnergyVad (BYO) and the crate-root Pipeline (product) hidden"
 fi
 baseline_version="$(sed -n 's/^version = "\(.*\)"/\1/p' "$baseline_root/Cargo.toml" | head -1)"
@@ -88,6 +93,12 @@ broken=()
 for entry in "${SURFACES[@]}"; do
     name="${entry%%|*}"
     features="${entry#*|}"
+    # 1.0 declared infer but deliberately failed to compile without Tract.
+    case "$name:$baseline_version" in
+        byo-infer*:0.*|byo-infer*:1.0.*)
+            echo "--- $name: skipped (standalone infer requires 1.1.0)"
+            continue ;;
+    esac
     args=(--only-explicit-features)
     skip=""
     for f in $features; do
@@ -144,7 +155,7 @@ current_version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
 IFS=. read -r cur_major cur_minor _ <<<"$current_version"
 IFS=. read -r base_major base_minor _ <<<"$baseline_version"
 bumped=0
-if [ "$cur_major" -gt "$base_major" ] || { [ "$cur_major" -eq "$base_major" ] && [ "$cur_minor" -gt "$base_minor" ]; }; then
+if [ "$cur_major" -gt "$base_major" ] || { [ "$base_major" -eq 0 ] && [ "$cur_minor" -gt "$base_minor" ]; }; then
     bumped=1
 fi
 declared=0
@@ -155,6 +166,6 @@ if [ "$bumped" -eq 1 ] && [ "$declared" -eq 1 ]; then
     echo "break is declared: version $baseline_version -> $current_version and CHANGELOG Unreleased or $current_version has '### Breaking'"
     exit 0
 fi
-[ "$bumped" -eq 1 ] || echo "  missing: bump the minor version (docs/semver.md: 0.x+1.0 for a frozen-surface break); have $current_version vs baseline $baseline_version" >&2
+[ "$bumped" -eq 1 ] || echo "  missing: bump the major version (minor only before 1.0); have $current_version vs baseline $baseline_version" >&2
 [ "$declared" -eq 1 ] || echo "  missing: a '### Breaking' section under Unreleased or $current_version in CHANGELOG.md" >&2
 exit 1
