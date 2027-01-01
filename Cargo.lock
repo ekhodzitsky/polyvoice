@@ -2241,7 +2241,7 @@ dependencies = [
 
 [[package]]
 name = "polyvoice"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "anyhow",
  "assert_cmd",
@@ -2291,7 +2291,7 @@ dependencies = [
 
 [[package]]
 name = "polyvoice-kernels"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "cc",
  "memmap2",

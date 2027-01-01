@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- Python `Pipeline.run` keeps flat turn `start`/`end` and also returns
+  `schema_version`, `segments`, `turns[].time`, `audio`, `provenance`, and
+  `speakers`.
+
 ## [1.0.0] - 2026-10-01
 
 - Stable native CPU batch release, aligned with Rust `1.0.0`.

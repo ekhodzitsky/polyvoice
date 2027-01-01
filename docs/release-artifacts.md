@@ -138,6 +138,10 @@ requirement for Darwin performance timing.
 
 ## Published dependency prerequisite
 
+Rust 1.2.0 requires `polyvoice-kernels` 0.1.5 or a compatible patch.
+Both packages are distributed through crates.io only. Publish kernels first,
+then verify the packaged core against the registry with no staging patch.
+
 Rust 1.1.0 requires at least `polyvoice-kernels` 0.1.4. Both were published
 on crates.io only. Their source commits are `28bf637` and `e56b283`, respectively.
 Python wheels and GitHub binaries remain at 1.0.0.
@@ -159,8 +163,8 @@ publishes kernels automatically or silently weakens this prerequisite.
 The 0.1.3 package audit found and restored the public
 `POWERSET_MIN_SAMPLES` export from 0.1.2. CI compares against the published
 0.1.4 API on Linux and on both Apple backends. The kernel archive includes
-the MIT copyright/license notice and a backend/dependency README. This work
-does not change numerical kernels or select a new default backend.
+the MIT copyright/license notice and a backend/dependency README. The 0.1.5 release adds
+packed x86-64 INT8 kernels and preserves the default backend selection.
 
 Local preparation on 2026-09-30 verified the locked publish dry-run,
 196 Linux API compatibility checks, and a consumer outside the workspace
@@ -177,7 +181,7 @@ Before a separately authorized publication:
 1. Choose a clean, reviewed commit with successful CI, including kernel API
    checks and staged artifact consumers. Record its SHA and archive SHA-256.
 2. Run `cargo publish --dry-run --locked -p polyvoice-kernels` from that commit.
-   Inspect `target/package/polyvoice-kernels-0.1.4.crate`, including its
+   Inspect `target/package/polyvoice-kernels-0.1.5.crate`, including its
    `.cargo_vcs_info.json`, manifest, README, license and source files. A dry-run
    verifies packaging/building; it does not upload or prove registry availability.
 3. Obtain explicit publication approval for that version and commit. Only then
@@ -197,8 +201,8 @@ Locally, package both crates and run the harness with their archive paths:
 ```bash
 cargo package --locked --no-verify -p polyvoice-kernels -p polyvoice
 python scripts/smoke-release-artifacts.py \
-  --crate target/package/polyvoice-1.1.0.crate \
-  --staged-kernel target/package/polyvoice-kernels-0.1.4.crate \
+  --crate target/package/polyvoice-1.2.0.crate \
+  --staged-kernel target/package/polyvoice-kernels-0.1.5.crate \
   --report /tmp/polyvoice-package-report.json
 ```
 

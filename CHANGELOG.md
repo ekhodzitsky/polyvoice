@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.0] - 2027-01-01
+
+This crates.io release includes `polyvoice` 1.2.0 and `polyvoice-kernels`
+0.1.5. Python wheels and prebuilt binaries remain at 1.0.0.
+
 ### Added
 
 - Use `StreamingPipeline::with_max_audio_samples` to opt into a limit across
@@ -20,12 +25,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - MCP `verbosity=canonical` returns numeric speaker IDs, labels, segments,
   turns, audio metadata and provenance. The default summary and detailed
   string speaker labels remain compatible with 1.1.0.
-- Python `Pipeline.run` keeps flat turn `start`/`end` and also returns
-  `schema_version`, `segments`, `turns[].time`, `audio`, `provenance`, and
-  `speakers`.
 
 ### Changed
 
+- `polyvoice-kernels` 0.1.5 packs rows for x86-64 INT8 convolutions while
+  preserving the previous rounding at quantization boundaries. AVX-512 VNNI
+  keeps INT8 enabled by default. On AVX2/FMA without VNNI, opt in with
+  `POLYVOICE_I8_CONV=1`. The default there remains FP32.
 - Reduce the core from 32 to 23 normal and build dependencies with the
   checked-in lockfile. `infer` and `clusterer` keep the same graph. VBx
   enables `ndarray`, and JSON output dependencies follow the CLI, MCP

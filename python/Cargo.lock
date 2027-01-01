@@ -323,7 +323,7 @@ checksum = "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
 
 [[package]]
 name = "polyvoice"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "dirs",
  "minisign-verify",
@@ -341,7 +341,7 @@ dependencies = [
 
 [[package]]
 name = "polyvoice-kernels"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "cc",
  "memmap2",

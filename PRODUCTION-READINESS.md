@@ -1,5 +1,12 @@
 # Production readiness and the 1.0 contract
 
+Rust [1.2.0](https://crates.io/crates/polyvoice/1.2.0) and
+[kernels 0.1.5](https://crates.io/crates/polyvoice-kernels/0.1.5) are a
+crates.io-only release with local validation. Vox-3 accuracy matched the
+previous revision. The loaded development host could not confirm the 117×
+speed floor. AVX2 was tested under Linux emulation. Hardware VNNI throughput
+and the full release qualification remain unverified for this revision.
+
 The Rust-only [1.1.0 release](https://crates.io/crates/polyvoice/1.1.0)
 at `28bf637` added supplied runtime sessions and reusable Fbank buffers.
 Validation covered local consumers and Vox-3. The full platform evidence

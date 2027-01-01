@@ -10,7 +10,7 @@ resolver = "2"
 
 [package]
 name = "polyvoice"
-version = "1.1.0"
+version = "1.2.0"
 edition = "2024"
 # MSRV: rten-gemm / rten-simd (Linux INT8 GEMM) need 1.94.
 rust-version = "1.94.0"
@@ -196,7 +196,7 @@ mcp = [
 # directly rather than the heavier facade crate (which pulls CUDA by default).
 tract-onnx = { version = "0.23.4", optional = true, default-features = false }
 # Hand-written ResNet34 kernels (opt-in via `embedder-native`).
-polyvoice-kernels = { path = "polyvoice-kernels", version = "0.1.4", optional = true }
+polyvoice-kernels = { path = "polyvoice-kernels", version = "0.1.5", optional = true }
 
 # Pure-Rust VAD (opt-in via `vad-earshot`). Weights compiled into the crate;
 # no ONNX Runtime session. Default builds must not pull this dependency.
