@@ -1026,4 +1026,3 @@ fn implicit_tile_from_rows(
     transpose_kn_nk(&kn[..nkk], &mut nk[..nkk], k_pad, pn);
     gemm_panel(conv, yd, ybase, oh, ow, oy, ox, pn, nk, relu, i8d, oc0, oc1);
 }
-

@@ -26,12 +26,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Use `FbankExtractor::prepare_embedding_into` with `features::FbankWorkspace`
-  and `embedder::normalize_embedding` without enabling any Cargo features.
-- The standalone `infer` feature exposes the runtime contracts, CPU settings
-  and `FbankOnnxExtractor::from_runtimes` for caller-supplied sessions.
-  Enable `backend-tract` explicitly to load ONNX files with the existing
-  `FbankOnnxExtractor::new` constructor.
 - Python `Pipeline.run` keeps flat turn `start`/`end` and also returns
   `schema_version`, `segments`, `turns[].time`, `audio`, `provenance`, and
   `speakers`.
@@ -89,6 +83,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   error to `AudioTooLong`.
 - The powerset tract export hint names `backend-tract` and the powerset
   tests that exist in this tree.
+
+## [1.1.0] - 2027-01-01
+
+### Added
+
+- Prepare contiguous, mean-normalized speaker inputs with
+  `FbankExtractor::prepare_embedding_into` and reusable `features::FbankWorkspace`.
+  Validate and normalize output slices with `embedder::normalize_embedding`.
+  All three are available with empty features.
+- Use `infer` alone for runtime contracts, CPU settings and
+  `FbankOnnxExtractor::from_runtimes`. The file constructor remains available
+  with `backend-tract`.
+
+### Fixed
+
+- Native kernels execute every partition on a single CPU and match scalar
+  rounding and clipping for AVX-512 quantized stores.
+
+This Rust-only release retains the 1.0.0 streaming, batch and CLI contracts.
+Local checks cover API compatibility and native Vox-3. Full multi-platform
+release qualification applies to the earlier 1.0.0 release only.
 
 ## [1.0.0] - 2026-10-01
 

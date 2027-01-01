@@ -19,6 +19,14 @@ neural model pair, with no gated model access. Code and neural weights are MIT;
 VBx PLDA parameters are CC-BY-4.0 (see [NOTICE](NOTICE)).
 Python, C FFI and a CLI ship from the same crate.
 
+## Rust library with your own inference engine
+
+Use `polyvoice = "1.1"` for `FbankExtractor::prepare_embedding_into`,
+`features::FbankWorkspace` and `embedder::normalize_embedding`.
+Enable `infer` for `FbankOnnxExtractor::from_runtimes` with your own
+`onnx::InferenceRuntime` sessions. Loading a file with
+`FbankOnnxExtractor::new` requires `backend-tract`.
+
 ## Examples
 
 Library (kernels, models auto-download):
@@ -136,7 +144,7 @@ audio (f32 PCM)
 
 ```toml
 [dependencies]
-polyvoice = { version = "1", features = ["pipeline-native", "vbx"] }
+polyvoice = { version = "1.1", features = ["pipeline-native", "vbx"] }
 ```
 
 rustc **1.94**. Default features are empty: the published crate is the
