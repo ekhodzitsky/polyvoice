@@ -59,9 +59,9 @@ pre-release-replacements = [
 # default = [] is intentional: the published default graph is the ort-free
 # library core (BYO embedder + EnergyVad + pipeline::LegacyPipeline /
 # StreamingPipeline).
-# docs.rs documents the production kernel path (crate-root Pipeline).
+# docs.rs covers the native Pipeline and consumer-supplied sessions.
 [package.metadata.docs.rs]
-features = ["pipeline-native", "pipeline-local", "vbx", "attribution", "spectral"]
+features = ["pipeline-native", "pipeline-local", "infer", "vbx", "attribution", "spectral"]
 
 [lib]
 crate-type = ["cdylib", "rlib"]

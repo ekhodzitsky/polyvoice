@@ -12,8 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Use `StreamingPipeline::with_max_audio_samples` to opt into a limit across
   chunks. The default continues past one hour as in 1.1.0. Sample position
   overflow is rejected before buffering.
-- Set `PipelineConfig::strict_inference` to reject a mismatched batch length,
-  a batch with no finite rows or missing reconstruction windows. The default
+- Set `PipelineConfig::strict_inference` to reject invalid embedding widths,
+  a mismatched batch length, a batch with no finite rows or missing
+  reconstruction windows. The default
   keeps the 1.1.0 behavior and logs diagnostics. The benchmark enables strict
   checks to avoid treating inference failures as silence.
 - MCP `verbosity=canonical` returns numeric speaker IDs, labels, segments,
@@ -33,6 +34,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The CLI reports native inference when both native kernels and Tract are
+  enabled. Tract-only benchmarks warn when a CAM++ override is ignored.
+- A clusterer that returns an invalid label count or an out-of-range index
+  now produces a typed clustering error before speaker buffers are allocated.
 - `polyvoice-bench` rejects a non-finite or negative `--collar` before model
   download. An empty `--uem` fails before download. A UEM that does not name
   the file, and an RTTM whose file id does not match, fail the run instead of

@@ -236,7 +236,7 @@ CLI-parity default. `cli` is `pipeline-native` + `vbx`.
 | `embed_window_secs` | `None` | `Some(w)` = dense windows inside segments |
 | `as_norm` | `None` | **AHC only** — AS-norm z-scores vs imposter cohort |
 | `domain` | `None` | **AHC only** — calibrated profile (`voxconverse` / `ami` / `callhome`) |
-| `strict_inference` (unreleased) | `false` | Reject invalid batch counts, batches without a finite embedding and missing reconstruction windows |
+| `strict_inference` (unreleased) | `false` | Reject invalid dimensions, mismatched counts, batches without a finite embedding and missing reconstruction windows |
 | `execution_provider` | `auto()` | Native product accepts `auto` or CPU; other providers are rejected before model loading |
 
 Batch `run` checks the configured sample rate and the inclusive
@@ -246,8 +246,9 @@ streaming API has no duration cap by default. The next release adds
 
 The default primary path pairs segments and embeddings in order up to the
 shorter length, skips non-finite rows and permits an empty result. With
-`strict_inference = true` a count mismatch or a nonempty batch with no finite
-row returns `PipelineError::Embedding`. The strict reconstruction path applies
+`strict_inference = true` an empty or incorrectly sized embedding, a count
+mismatch or a nonempty batch with no finite row returns
+`PipelineError::Embedding`. The strict reconstruction path applies
 the same checks. If requested windows are unavailable, the default falls back
 to segmentation and strict mode reports a segmentation error. Explicit errors
 from an embedder propagate in both modes. A caller-supplied clusterer has an
@@ -292,7 +293,9 @@ cfg.as_norm = Some(AsNormConfig::new(
 
 The CLI accepts relative `--vbx-plda-dir` paths. The writable model cache
 rejects `..` components. The v2 benchmark accepts `--min-cluster-secs` with
-a warning and enables strict inference.
+a warning and enables strict inference. A Tract-only benchmark warns when
+a CAM++ override is ignored. Native stages take precedence when both
+engines are enabled.
 
 ### MCP output (development tree)
 
@@ -300,8 +303,11 @@ a warning and enables strict inference.
 `verbosity="detailed"`, `turns[].speaker` is a string and `speaker_id` is
 numeric. With `verbosity="canonical"`, `speaker` is numeric, `label` carries
 the string and the response includes segments, audio, provenance and turns.
-Only canonical mode maps pipeline sample rate, length and registry errors
-to codes 1, 3 and 30. The earlier modes keep pipeline error code 11.
+Canonical mode maps unsupported sample rates to 1, overlong WAV or PCM
+input to 3, and registry failures to 30, including during profile resolution
+and pipeline construction. Other model loading errors use 10. The earlier
+modes keep WAV errors at 1, profile and model loading errors at 10, and
+pipeline run failures at 11. Registry creation errors use 30 in all modes.
 
 ### `PipelineBuilder` (v2 — production)
 
