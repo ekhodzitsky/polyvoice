@@ -447,7 +447,7 @@ impl ModelRegistry {
     /// a signature fails fast instead of downloading. Ad-hoc single-model
     /// `ensure` stays lenient by design (dev/test convenience); only profile
     /// resolution is strict.
-    fn require_signature_for(&self, model_id: &str) -> Result<(), RegistryError> {
+    pub(crate) fn require_signature_for(&self, model_id: &str) -> Result<(), RegistryError> {
         if !self.require_signatures {
             return Ok(());
         }
@@ -463,6 +463,23 @@ impl ModelRegistry {
             });
         }
         Ok(())
+    }
+
+    /// Validate profile metadata without fetching its files. A backend may
+    /// need different artifacts from those named in the profile.
+    pub(crate) fn checked_profile(&self, profile: Profile) -> Result<&ProfileEntry, RegistryError> {
+        if profile == Profile::Custom {
+            return Err(RegistryError::CustomProfileUnresolvable);
+        }
+        let prof = self
+            .manifest
+            .profile(profile.manifest_id())
+            .ok_or_else(|| RegistryError::ProfileNotFound {
+                profile: profile.manifest_id().to_owned(),
+            })?;
+        self.require_signature_for(&prof.segmenter)?;
+        self.require_signature_for(&prof.embedder)?;
+        Ok(prof)
     }
 
     /// { true }
@@ -497,17 +514,7 @@ impl ModelRegistry {
         profile: Profile,
         ensure_fn: impl Fn(&Self, &str) -> Result<PathBuf, RegistryError>,
     ) -> Result<ProfileModels, RegistryError> {
-        if profile == Profile::Custom {
-            return Err(RegistryError::CustomProfileUnresolvable);
-        }
-        let prof = self
-            .manifest
-            .profile(profile.manifest_id())
-            .ok_or_else(|| RegistryError::ProfileNotFound {
-                profile: profile.manifest_id().to_owned(),
-            })?;
-        self.require_signature_for(&prof.segmenter)?;
-        self.require_signature_for(&prof.embedder)?;
+        let prof = self.checked_profile(profile)?;
         let segmenter_path = ensure_fn(self, &prof.segmenter)?;
         let embedder_path = ensure_fn(self, &prof.embedder)?;
         Ok(ProfileModels {
@@ -643,6 +650,17 @@ mod tests {
         );
         assert!(m.profiles.contains_key("mobile"));
         assert!(m.profiles.contains_key("balanced"));
+    }
+
+    #[test]
+    fn embedded_models_fit_the_local_hash_cap() {
+        for (id, model) in default_manifest().models {
+            let size = model.size.expect("bundled model has a declared size");
+            assert!(
+                size <= max_download_bytes(Some(size)),
+                "{id} exceeds the hash cap"
+            );
+        }
     }
 
     #[test]
