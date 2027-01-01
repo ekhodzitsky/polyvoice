@@ -353,15 +353,13 @@ fn check_cache_path(path: &Path) -> Result<()> {
 }
 
 fn inference_backend_label() -> &'static str {
-    #[cfg(feature = "backend-tract")]
-    {
-        match polyvoice::onnx::InferenceBackend::resolve() {
-            polyvoice::onnx::InferenceBackend::Tract => "tract",
-        }
-    }
-    #[cfg(not(feature = "backend-tract"))]
-    {
+    if cfg!(all(
+        feature = "segmenter-native",
+        feature = "embedder-native"
+    )) {
         "native"
+    } else {
+        "tract"
     }
 }
 

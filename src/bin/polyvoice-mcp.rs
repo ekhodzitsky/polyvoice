@@ -4,10 +4,13 @@
 //! summary and detailed responses. Set `verbosity` to `canonical` for full
 //! results and specific pipeline error codes. Stdout is reserved for JSON-RPC.
 
+#[path = "polyvoice_mcp/errors.rs"]
+mod errors;
 #[path = "polyvoice_mcp/output.rs"]
 mod output;
 
 use anyhow::Result;
+use errors::{map_model_error, map_pipeline_run_error, map_profile_error, map_wav_error};
 use output::{CANONICAL, DiarizeOutput, project};
 use rmcp::handler::server::wrapper::{Json, Parameters};
 use rmcp::model::{ErrorData, ServerCapabilities, ServerConfig};
@@ -36,7 +39,7 @@ const ERR_INTERNAL: i32 = 99;
 fn err(code: i32, message: impl Into<String>) -> ErrorData {
     let message = message.into();
     let data = Some(serde_json::json!({ "code": code, "message": message }));
-    if code == ERR_INVALID_ARG {
+    if matches!(code, ERR_INVALID_ARG | ERR_AUDIO_TOO_LONG) {
         ErrorData::invalid_params(message, data)
     } else {
         ErrorData::internal_error(message, data)
@@ -268,21 +271,8 @@ fn open_audio_path(path: &Path, root: Option<&Path>) -> Result<PathBuf, ErrorDat
     confine_path(path, root, "audio")
 }
 
-fn map_pipeline_run_error(
-    e: polyvoice::pipeline_v2::PipelineError,
-    verbosity: Option<&str>,
-) -> ErrorData {
-    use polyvoice::pipeline_v2::PipelineError;
-    if verbosity != Some(CANONICAL) {
-        return err(ERR_INFERENCE, e.to_string());
-    }
-    let code = match &e {
-        PipelineError::UnsupportedSampleRate { .. } => ERR_INVALID_ARG,
-        PipelineError::AudioTooLong { .. } => ERR_AUDIO_TOO_LONG,
-        PipelineError::Registry(_) => ERR_REGISTRY,
-        _ => ERR_INFERENCE,
-    };
-    err(code, e.to_string())
+fn read_input(path: &Path, verbosity: Option<&str>) -> Result<(Vec<f32>, u32), ErrorData> {
+    read_wav(path).map_err(|e| map_wav_error(e, verbosity))
 }
 
 fn confine_path(
@@ -315,7 +305,7 @@ fn run_diarize(input: &DiarizeInput) -> Result<DiarizationResult, ErrorData> {
     let root = mcp_root()?;
     let path = open_audio_path(Path::new(&input.path), root.as_deref())?;
     let pipeline = build_pipeline(input, root.as_deref())?;
-    let (samples, sr_hz) = read_wav(&path).map_err(|e| err(ERR_INVALID_ARG, e.to_string()))?;
+    let (samples, sr_hz) = read_input(&path, input.verbosity.as_deref())?;
     let sr = SampleRate::new(sr_hz)
         .ok_or_else(|| err(ERR_INVALID_ARG, format!("invalid sample rate {sr_hz} Hz")))?;
     pipeline
@@ -343,7 +333,7 @@ fn build_pipeline(
     let registry = ModelRegistry::default().map_err(|e| err(ERR_REGISTRY, e.to_string()))?;
     registry
         .ensure_for_profile(profile)
-        .map_err(|e| err(ERR_MODEL_LOAD, e.to_string()))?;
+        .map_err(|e| map_profile_error(e, input.verbosity.as_deref()))?;
 
     let vbx_plda_dir = input
         .vbx_plda_dir
@@ -361,7 +351,7 @@ fn build_pipeline(
         domain: None,
     });
     cli_common::build_v2_pipeline(config, registry)
-        .map_err(|e| err(ERR_MODEL_LOAD, format!("{e:#}")))
+        .map_err(|e| map_model_error(e, input.verbosity.as_deref()))
 }
 
 #[tokio::main]

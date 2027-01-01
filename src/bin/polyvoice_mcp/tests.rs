@@ -271,40 +271,8 @@ fn missing_leaf_outside_root_does_not_report_no_such_file() {
     assert!(!msg.contains("outside"), "{msg}");
 }
 
-#[test]
-fn pipeline_run_errors_use_ffi_codes() {
-    use polyvoice::models::RegistryError;
-    use polyvoice::pipeline_v2::{ConfigError, PipelineError};
-    let cases = [
-        (
-            PipelineError::UnsupportedSampleRate { actual: 8000 },
-            ERR_INVALID_ARG,
-        ),
-        (
-            PipelineError::AudioTooLong {
-                actual_samples: 9,
-                max_samples: 8,
-            },
-            ERR_AUDIO_TOO_LONG,
-        ),
-        (
-            PipelineError::Registry(RegistryError::ModelNotFound {
-                model_id: "x".into(),
-            }),
-            ERR_REGISTRY,
-        ),
-        (
-            PipelineError::Config(ConfigError::RegistryInCustomProfile),
-            ERR_INFERENCE,
-        ),
-    ];
-    for (error, code) in cases {
-        let data = map_pipeline_run_error(error, Some("canonical"))
-            .data
-            .expect("data");
-        assert_eq!(data["code"], code);
-    }
-}
+#[path = "error_tests.rs"]
+mod errors;
 
 #[test]
 fn run_diarize_rejects_unknown_profile() {

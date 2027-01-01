@@ -345,6 +345,7 @@ fn build_runner(args: &Args) -> Result<BenchRunner> {
         .transpose()?;
     let resolved_ep = explicit_ep.unwrap_or_else(polyvoice::pipeline_v2::ExecutionProvider::auto);
 
+    let (seg_id, emb_id) = loader_model_ids(args.embedder.as_deref());
     if let Some(id) = args.embedder.as_deref() {
         if !matches!(id, "cam_pp_int8" | "cam_pp_fp32") {
             anyhow::bail!("unknown --embedder '{id}' (expected cam_pp_int8 or cam_pp_fp32)");
@@ -352,6 +353,11 @@ fn build_runner(args: &Args) -> Result<BenchRunner> {
         if !cfg!(feature = "backend-tract") {
             anyhow::bail!(
                 "--embedder requires `--features cli,backend-tract` (native powerset + tract CAM++)"
+            );
+        }
+        if id != emb_id {
+            eprintln!(
+                "warning: --embedder {id} is ignored by the Tract-only pipeline; using {emb_id}"
             );
         }
     }
@@ -393,7 +399,6 @@ fn build_runner(args: &Args) -> Result<BenchRunner> {
     }
     // Hash the files the loader opens, not the manifest profile pair when
     // those ids differ.
-    let (seg_id, emb_id) = loader_model_ids(args.embedder.as_deref());
     let seg_path = registry
         .ensure(seg_id)
         .with_context(|| format!("ensure segmenter {seg_id}"))?;

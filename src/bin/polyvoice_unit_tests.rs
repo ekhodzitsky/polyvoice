@@ -357,3 +357,11 @@ fn cmd_completions_generates_for_every_shell() {
 fn cmd_schema_prints_committed_schema() {
     cmd_schema().unwrap();
 }
+
+#[test]
+fn progress_reports_the_active_stage_backend() {
+    #[cfg(all(feature = "segmenter-native", feature = "embedder-native"))]
+    assert_eq!(inference_backend_label(), "native");
+    #[cfg(not(all(feature = "segmenter-native", feature = "embedder-native")))]
+    assert_eq!(inference_backend_label(), "tract");
+}
