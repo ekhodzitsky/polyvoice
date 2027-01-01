@@ -106,3 +106,22 @@ def test_missing_models(tmp_path):
     fake_dir.write_text("i am a file")
     with pytest.raises(OSError):
         polyvoice.Pipeline.balanced(str(fake_dir))
+
+
+def test_real_turns_keep_legacy_keys_and_canonical_times(pipeline):
+    import array
+    from pathlib import Path
+    import wave
+
+    wav = Path(__file__).resolve().parents[2] / "tests/data/e2e-smoke/audio/fuzfh.wav"
+    with wave.open(str(wav), "rb") as source:
+        rate = source.getframerate()
+        samples = array.array("h", source.readframes(source.getnframes()))
+    result = pipeline.run([s / 32768.0 for s in samples], rate)
+    assert result["turns"]
+    assert result["schema_version"] == "diarization-result-v1"
+    assert result["audio"]["sample_rate"] == rate
+    assert result["provenance"]["clusterer"] == "vbx"
+    for turn in result["turns"]:
+        assert isinstance(turn["speaker"], int)
+        assert turn["time"] == {"start": turn["start"], "end": turn["end"]}

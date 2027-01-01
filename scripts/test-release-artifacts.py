@@ -19,6 +19,12 @@ spec.loader.exec_module(smoke)
 
 
 class GateTests(unittest.TestCase):
+    def test_packaged_infer_rejects_runtime_dependencies(self):
+        for crate in ("tract-core", "tract-onnx", "ort", "ort-sys", "polyvoice-kernels"):
+            with self.subTest(crate=crate), patch.object(smoke, "run", return_value=f"{crate} v1.0.0"):
+                with self.assertRaisesRegex(ValueError, crate):
+                    smoke.check_supplied_sessions(Path("."), {})
+
     def test_offline_cannot_pass_on_unsupported_platform(self):
         with patch.object(smoke.platform, 'system', return_value='unsupported'), \
              self.assertRaisesRegex(ValueError, 'network isolation'):

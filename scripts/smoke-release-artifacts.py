@@ -282,6 +282,21 @@ def unpack_crate(archive, directory):
     return roots[0].parent
 
 
+def check_supplied_sessions(consumer, env):
+    """Test the packaged inference contracts in an external crate."""
+    extra = ["--locked", "--no-default-features", "--features", "infer"]
+    graph = run(["cargo", "tree", *extra, "-e", "normal,build", "--prefix", "none"], consumer, env)
+    for row in graph.splitlines():
+        package = row.split()[0]
+        if package.startswith("tract-") or package in {"ort", "ort-sys", "polyvoice-kernels"}:
+            raise ValueError(f"standalone infer resolved {package}")
+    tests = consumer / "tests"
+    tests.mkdir()
+    for name in ["infer_runtime.rs", "embedding_features.rs"]:
+        shutil.copyfile(ROOT / "tests" / name, tests / name)
+    run(["cargo", "test", *extra, "--test", "infer_runtime", "--test", "embedding_features"], consumer, env)
+
+
 def rust_consumer(archive, kernel, work, models, cases, env, report, target_dir, prefix):
     root = unpack_crate(archive, work / "crate")
     manifest = tomllib.loads((root / "Cargo.toml").read_text())
@@ -292,7 +307,8 @@ def rust_consumer(archive, kernel, work, models, cases, env, report, target_dir,
     consumer = work / "rust-consumer"
     (consumer / "src").mkdir(parents=True)
     base = ('[package]\nname="artifact-consumer"\nversion="0.0.0"\nedition="2024"\n'
-            '[workspace]\n[features]\nlocal=[]\n[dependencies]\nserde_json="1"\n')
+            '[workspace]\n[features]\nlocal=[]\ninfer=["polyvoice/infer"]\n'
+            '[dependencies]\nserde_json="1"\n')
     rust_env = os.environ.copy()
     if target_dir:
         rust_env["CARGO_TARGET_DIR"] = str(target_dir)
@@ -306,6 +322,9 @@ def rust_consumer(archive, kernel, work, models, cases, env, report, target_dir,
         shutil.copyfile(CONSUMERS / source, consumer / "src/main.rs")
         extra = ["--features", "local"] if label == "local" else []
         metadata = json.loads(run(["cargo", "metadata", "--format-version", "1", *extra], consumer, rust_env))
+        if label == "byo":
+            check_supplied_sessions(consumer, rust_env)
+            report["surfaces"]["rust-infer"] = "passed"
         if label in ("native", "local"):
             selected = next(p for p in metadata["packages"] if p["name"] == "polyvoice-kernels")
             if not kernel and not (selected["source"] or "").startswith("registry+"):
