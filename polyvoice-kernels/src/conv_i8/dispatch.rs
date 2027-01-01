@@ -67,6 +67,38 @@ fn sdot_signed_ones() {
 
 #[cfg(all(test, target_arch = "x86_64"))]
 #[test]
+fn avx512_stores_match_scalar_quantization() {
+    if !has_avx512_vnni() {
+        return;
+    }
+    let below = 0.5_f32.next_down();
+    let bias = [below, -below, 0.5, -0.5, 1.5, -1.5, f32::MAX, f32::MIN,
+        f32::INFINITY, f32::NEG_INFINITY, f32::NAN];
+    let n = bias.len();
+    let mut conv = Conv2d::quantized(n, 1, 1, 1, vec![0; n], vec![1.0; n], bias.to_vec())
+        .with_input_quant(1.0, 0);
+    for zp in [0, -128, 127] {
+        conv.out_q = Some((1.0, zp));
+        let mut q = vec![0i8; n * 16];
+        let mut y = vec![0.0; n * 16];
+        let dest = I8Dest { p: q.as_mut_ptr() as usize, scale: 1.0, zp: f32::from(zp) };
+        for (o, &v) in bias.iter().enumerate() {
+            for d in [Some(dest), None] {
+                unsafe {
+                    let acc = std::arch::x86_64::_mm512_setzero_si512();
+                    store16_out(&conv, &mut y, 0, 1, 16, 0, 0, o, acc, false, d);
+                }
+            }
+            let want = (v.round() + f32::from(zp)).clamp(-128.0, 127.0) as i8;
+            assert_eq!(q[o * 16], want, "v={v} zp={zp}");
+            let expected = requant_f32(v, 1.0, zp);
+            assert_eq!(y[o * 16].to_bits(), expected.to_bits(), "v={v} zp={zp}");
+        }
+    }
+}
+
+#[cfg(all(test, target_arch = "x86_64"))]
+#[test]
 fn vnni_dot_matches_scalar() {
     if !has_avx512_vnni() {
         return;
