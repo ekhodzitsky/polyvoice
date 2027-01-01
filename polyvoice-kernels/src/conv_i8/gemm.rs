@@ -135,7 +135,7 @@ fn has_dotprod() -> bool {
 /// AVX-512 VNNI (VPDPBUSD): the x86_64 exact-integer i8 dot. VPMADDUBSW
 /// kernels are not exact for full-range i8, so VNNI is the only gate.
 #[cfg(target_arch = "x86_64")]
-fn has_avx512_vnni() -> bool {
+pub(crate) fn has_avx512_vnni() -> bool {
     static HAS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *HAS.get_or_init(|| {
         std::arch::is_x86_feature_detected!("avx512f")

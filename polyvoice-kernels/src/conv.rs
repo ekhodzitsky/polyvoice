@@ -24,7 +24,7 @@ pub struct Conv2d {
     pub(crate) q_w_pad: Vec<i8>,
     /// `q_w_pad` retiled as `[oc/4][k_pad/4][4×4]` for the 4×16 SDOT kernel.
     /// Read only by the aarch64 zip kernels.
-    #[cfg_attr(not(target_arch = "aarch64"), allow(dead_code))]
+    #[cfg(target_arch = "aarch64")]
     pub(crate) q_w_4x4: Vec<i8>,
     pub(crate) w_sum: Vec<i32>,
     pub(crate) k_pad: usize,
@@ -34,6 +34,8 @@ pub struct Conv2d {
     /// the residual add (`onnx::Add_*` nodes): (scale, zero_point). Only
     /// conv2/downsample convs carry it; the i8 epilogue requantizes onto it.
     pub(crate) out_q: Option<(f32, i8)>,
+    #[cfg(target_arch = "x86_64")]
+    pub(crate) x86: Option<crate::conv_x86::Packed>,
 }
 
 impl Conv2d {
@@ -59,12 +61,15 @@ impl Conv2d {
             act_scale: None,
             act_zp: 0,
             q_w_pad: Vec::new(),
+            #[cfg(target_arch = "aarch64")]
             q_w_4x4: Vec::new(),
             w_sum: Vec::new(),
             k_pad: 0,
             out_scale: Vec::new(),
             eff_bias: Vec::new(),
             out_q: None,
+            #[cfg(target_arch = "x86_64")]
+            x86: None,
         }
     }
 
@@ -93,6 +98,9 @@ impl Conv2d {
         }
         let mut weight = Vec::new();
         dequant_oc(&q_w, &q_scale, oc, &mut weight);
+        #[cfg(target_arch = "x86_64")]
+        let x86 = crate::conv_x86::Packed::new(&q_w, oc, ic, k, stride);
+        #[cfg(target_arch = "aarch64")]
         let q_w_4x4 = pack_w_4x4(&q_w_pad, oc, k_pad);
         Self {
             oc,
@@ -107,7 +115,10 @@ impl Conv2d {
             act_scale: None,
             act_zp: 0,
             q_w_pad,
+            #[cfg(target_arch = "aarch64")]
             q_w_4x4,
+            #[cfg(target_arch = "x86_64")]
+            x86,
             w_sum,
             k_pad,
             out_scale: Vec::new(),
@@ -307,6 +318,7 @@ thread_local! {
     static W_BUF: RefCell<Vec<f32>> = const { RefCell::new(Vec::new()) };
 }
 
+#[cfg(target_arch = "aarch64")]
 fn pack_w_4x4(q_w_pad: &[i8], oc: usize, k_pad: usize) -> Vec<i8> {
     if oc < 4 || !oc.is_multiple_of(4) || !k_pad.is_multiple_of(4) || q_w_pad.is_empty() {
         return Vec::new();
